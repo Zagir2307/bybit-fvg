@@ -26,9 +26,10 @@ jobs:
 
           BINGX_BASE = "https://" + "open-api" + ".bingx" + ".com"
           MIN_FILL_PCT = 85.0          # Минимальное заполнение имбаланса (%)
-          MAX_PULLBACK_PCT = 15.0      # Максимальный откат текущей цены вниз от локального максимума после FVG (%)
-          MAX_ABOVE_FVG_PCT = 15.0     # Макс. уход текущей цены выше верхней границы FVG (%)
-          MIN_DROP_FROM_PEAK_PCT = 5.0 # Минимальное общее падение от пика до текущей цены (%)
+          MAX_SWEEP_PRICE_PCT = 5.0    # Макс. выход цены выше верхней границы FVG в % от цены (сбор ликвидности)
+          MAX_PULLBACK_PCT = 15.0      # Максимальный откат текущей цены вниз от пика касания (%)
+          MIN_DROP_FROM_PEAK_PCT = 5.0 # Минимальное общее падение от главного пика до текущей цены (%)
+          MIN_FVG_SIZE_PCT = 0.8       # Минимальная ширина самого FVG в % от цены (отсекает микро-дырки)
 
           def get_with_retry(path, params=None, retries=3):
               query = f"?{urllib.parse.urlencode(params)}" if params else ""
@@ -57,7 +58,6 @@ jobs:
               ]
 
           def check_bearish_fvg(symbol, interval):
-              # Берем 40 свечей, чтобы захватить пик, даже если цена долго сползала плавно до появления FVG
               res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 40})
               if not res or len(res) < 6:
                   return None
@@ -66,7 +66,6 @@ jobs:
               curr_candle = candles[-1]
               current_price = float(curr_candle["close"])
 
-              # Ищем актуальный Bearish FVG среди последних 20 свечей
               start_idx = max(0, len(candles) - 20)
               for i in range(len(candles) - 4, start_idx, -1):
                   c1_low = float(candles[i]["low"])
@@ -75,21 +74,29 @@ jobs:
                   if c1_low > c3_high:
                       gap_size = c1_low - c3_high
 
-                      # Ищем главный пик на всей истории до момента образования FVG (включая плавный спуск)
-                      peak_before_fvg = max(float(c["high"]) for c in candles[:i + 2])
+                      # Отсекаем слишком узкие (шумовые) имбалансы
+                      fvg_width_pct = (gap_size / c3_high) * 100
+                      if fvg_width_pct < MIN_FVG_SIZE_PCT:
+                          continue
 
-                      # Проверяем, что от того пика цена действительно снизилась
+                      # Проверяем, что закрытые свечи ДО текущей и предыдущей не перекрывали FVG на 85%+
+                      old_after = candles[i + 3:-2]
+                      if old_after:
+                          old_max = max(float(c["high"]) for c in old_after)
+                          if ((old_max - c3_high) / gap_size) * 100 >= MIN_FILL_PCT:
+                              continue
+
+                      # Ищем главный пик на истории до образования FVG
+                      peak_before_fvg = max(float(c["high"]) for c in candles[:i + 2])
                       drop_from_peak = ((peak_before_fvg - current_price) / peak_before_fvg) * 100
                       if drop_from_peak < MIN_DROP_FROM_PEAK_PCT:
                           continue
 
-                      after_candles = candles[i + 3:]
-                      if not after_candles:
-                          continue
+                      # Проверяем касание именно на последних 2 свечах (свежий тест / сбор ликвидности)
+                      recent_candles = candles[-2:]
+                      highest_high = max(float(c["high"]) for c in recent_candles)
 
-                      highest_high = max(float(c["high"]) for c in after_candles)
-
-                      # Отскок и сбор ликвидности не должны обновить главный пик (сохраняем нисходящую структуру)
+                      # Отскок не должен обновить главный пик (сохраняем падающую структуру)
                       if highest_high >= peak_before_fvg:
                           continue
 
@@ -97,18 +104,27 @@ jobs:
                       if fill_pct < MIN_FILL_PCT:
                           continue
 
+                      # Если цена вышла выше FVG, проверяем, что сбор ликвидности не ушел дальше +5% от верхней границы
+                      sweep_above_pct = ((highest_high - c1_low) / c1_low) * 100
+                      if sweep_above_pct > MAX_SWEEP_PRICE_PCT:
+                          continue
+
+                      # Откат вниз от пика касания не более 15%, и цена не ушла ниже FVG более чем на 5%
                       pullback_pct = ((highest_high - current_price) / highest_high) * 100
                       if pullback_pct > MAX_PULLBACK_PCT:
                           continue
 
-                      above_fvg_pct = ((current_price - c1_low) / c1_low) * 100
-                      if above_fvg_pct > MAX_ABOVE_FVG_PCT:
+                      if current_price < c3_high * 0.95:
                           continue
+
+                      status_str = f"заполнен <b>{round(fill_pct, 1)}%</b>"
+                      if sweep_above_pct > 0:
+                          status_str = f"перекрыт 100% + сбор ликвидности <b>+{round(sweep_above_pct, 1)}%</b>"
 
                       return {
                           "symbol": symbol.replace("-", ""),
                           "tf": interval.upper(),
-                          "fill": round(fill_pct, 1),
+                          "status": status_str,
                           "pullback": round(pullback_pct, 1),
                           "drop": round(drop_from_peak, 1),
                           "zone_low": c3_high,
@@ -139,15 +155,15 @@ jobs:
                       time.sleep(0.05)
 
               if found:
-                  lines = [f"📉 <b>Bearish FVG после падения от пика (≥85%, откат ≤15%) на BingX</b> (проверено {len(symbols)} пар):\n"]
+                  lines = [f"📉 <b>Свежие Bearish FVG на падающем рынке (BingX)</b> (проверено {len(symbols)} пар):\n"]
                   for item in found[:35]:
                       lines.append(
-                          f"• <b>{item['symbol']}</b> [{item['tf']}] — заполнение <b>{item['fill']}%</b>, откат <b>{item['pullback']}%</b> (от пика -{item['drop']}%)\n"
+                          f"• <b>{item['symbol']}</b> [{item['tf']}] — {item['status']}, откат <b>{item['pullback']}%</b> (от пика -{item['drop']}%)\n"
                           f"  Зона FVG: <code>{item['zone_low']}</code> – <code>{item['zone_high']}</code> (цена: {item['price']})"
                       )
                   send_telegram("\n".join(lines))
               else:
-                  send_telegram(f"✅ Проверено {len(symbols)} крипто-пар на BingX. Подходящих Bearish FVG после падения от пика сейчас нет.")
+                  send_telegram(f"✅ Проверено {len(symbols)} крипто-пар на BingX. Свежих касаний Bearish FVG на падающем рынке сейчас нет.")
 
           if __name__ == "__main__":
               main()
