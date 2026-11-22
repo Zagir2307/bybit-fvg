@@ -1,4 +1,4 @@
-name: Bybit FVG Scanner
+name: BingX FVG Scanner
 
 on:
   schedule:
@@ -9,7 +9,7 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - name: Run Bybit FVG Scanner
+      - name: Run BingX FVG Scanner
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
@@ -24,53 +24,51 @@ jobs:
           BOT_TOKEN = os.environ["BOT_TOKEN"]
           CHAT_ID = os.environ["CHAT_ID"]
 
-          MIRRORS = [
-              "https://" + "api" + ".bytick" + ".com",
-              "https://" + "api" + ".bybit" + ".com"
-          ]
+          BINGX_BASE = "https://" + "open-api" + ".bingx" + ".com"
           MIN_FILL_PCT = 85.0
           MAX_FILL_PCT = 100.0
 
-          def get_with_retry(path, params=None, retries=2):
+          def get_with_retry(path, params=None, retries=3):
               query = f"?{urllib.parse.urlencode(params)}" if params else ""
-              for base in MIRRORS:
-                  url = f"{base}{path}{query}"
-                  for attempt in range(retries):
-                      try:
-                          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                          with urllib.request.urlopen(req, timeout=10) as resp:
-                              data = json.loads(resp.read().decode("utf-8"))
-                              if data.get("retCode") == 0:
-                                  return data["result"]
-                      except Exception:
-                          pass
-                      time.sleep(0.5 + attempt)
+              url = f"{BINGX_BASE}{path}{query}"
+              for attempt in range(retries):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                      with urllib.request.urlopen(req, timeout=10) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                          if data.get("code") == 0:
+                              return data["data"]
+                  except Exception:
+                      pass
+                  time.sleep(0.5 + attempt)
               return None
 
           def get_usdt_symbols():
-              res = get_with_retry("/v5/market/instruments-info", {"category": "linear", "limit": 1000})
+              res = get_with_retry("/openApi/swap/v2/quote/contracts")
               if not res:
                   return []
               return [
-                  item["symbol"] for item in res["list"]
-                  if item["quoteCoin"] == "USDT" and item["status"] == "Trading" and item["contractType"] == "LinearPerpetual"
+                  item["symbol"] for item in res
+                  if item.get("currency") == "USDT" and item.get("status") == 1
               ]
 
           def check_bearish_fvg(symbol, interval):
-              res = get_with_retry("/v5/market/kline", {"category": "linear", "symbol": symbol, "interval": interval, "limit": 15})
-              if not res or len(res["list"]) < 5:
+              # interval: "1d" или "1w"
+              res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 15})
+              if not res or len(res) < 5:
                   return None
 
-              candles = list(reversed(res["list"]))
-              current_price = float(candles[-1][4])
+              # Сортируем свечи от старых к новым по времени
+              candles = sorted(res, key=lambda x: int(x["time"]))
+              current_price = float(candles[-1]["close"])
 
               for i in range(len(candles) - 4, 0, -1):
-                  c1_low = float(candles[i][3])
-                  c3_high = float(candles[i + 2][2])
+                  c1_low = float(candles[i]["low"])
+                  c3_high = float(candles[i + 2]["high"])
 
                   if c1_low > c3_high:
                       gap_size = c1_low - c3_high
-                      subsequent_highs = [float(c[2]) for c in candles[i + 3:]]
+                      subsequent_highs = [float(c["high"]) for c in candles[i + 3:]]
                       max_retrace = max(subsequent_highs) if subsequent_highs else current_price
 
                       if max_retrace > c1_low:
@@ -80,8 +78,8 @@ jobs:
 
                       if MIN_FILL_PCT <= fill_pct <= MAX_FILL_PCT and current_price <= c1_low:
                           return {
-                              "symbol": symbol,
-                              "tf": "1D" if interval == "D" else "1W",
+                              "symbol": symbol.replace("-", ""),
+                              "tf": interval.upper(),
                               "fill": round(fill_pct, 1),
                               "zone_low": c3_high,
                               "zone_high": c1_low,
@@ -99,27 +97,27 @@ jobs:
           def main():
               symbols = get_usdt_symbols()
               if not symbols:
-                  send_telegram("⚠️ Не удалось получить список монет с Bybit (ошибка доступа API).")
+                  send_telegram("⚠️ Не удалось получить список фьючерсов с BingX (ошибка доступа API).")
                   return
 
               found = []
               for sym in symbols:
-                  for tf in ["D", "W"]:
+                  for tf in ["1d", "1w"]:
                       hit = check_bearish_fvg(sym, tf)
                       if hit:
                           found.append(hit)
-                      time.sleep(0.03)
+                      time.sleep(0.05)
 
               if found:
-                  lines = [f"📉 <b>Bearish FVG (85–100%) на Bybit</b> (проверено {len(symbols)} монет):\n"]
-                  for item in found:
+                  lines = [f"📉 <b>Bearish FVG (85–100%) на BingX</b> (проверено {len(symbols)} пар):\n"]
+                  for item in found[:35]:
                       lines.append(
                           f"• <b>{item['symbol']}</b> [{item['tf']}] — перекрыто <b>{item['fill']}%</b>\n"
                           f"  Зона FVG: <code>{item['zone_low']}</code> – <code>{item['zone_high']}</code> (цена: {item['price']})"
                       )
                   send_telegram("\n".join(lines))
               else:
-                  send_telegram(f"✅ Проверено {len(symbols)} монет на Bybit. Подходящих Bearish FVG (85–100%) сейчас нет.")
+                  send_telegram(f"✅ Проверено {len(symbols)} фьючерсов на BingX. Подходящих Bearish FVG (85–100%) сейчас нет.")
 
           if __name__ == "__main__":
               main()
