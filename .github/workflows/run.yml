@@ -49,38 +49,53 @@ jobs:
                   return []
               return [
                   item["symbol"] for item in res
-                  if item.get("currency") == "USDT" and item.get("status") == 1
+                  if item.get("currency") == "USDT"
+                  and item.get("status") == 1
+                  and not item["symbol"].startswith("NCSK")
               ]
 
           def check_bearish_fvg(symbol, interval):
-              # interval: "1d" или "1w"
-              res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 15})
+              res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 20})
               if not res or len(res) < 5:
                   return None
 
-              # Сортируем свечи от старых к новым по времени
               candles = sorted(res, key=lambda x: int(x["time"]))
-              current_price = float(candles[-1]["close"])
+              curr_candle = candles[-1]
+              current_price = float(curr_candle["close"])
+              curr_high = float(curr_candle["high"])
 
+              # Ищем неперекрытые Bearish FVG на закрытых свечах
               for i in range(len(candles) - 4, 0, -1):
                   c1_low = float(candles[i]["low"])
                   c3_high = float(candles[i + 2]["high"])
 
                   if c1_low > c3_high:
                       gap_size = c1_low - c3_high
-                      subsequent_highs = [float(c["high"]) for c in candles[i + 3:]]
-                      max_retrace = max(subsequent_highs) if subsequent_highs else current_price
 
-                      if max_retrace > c1_low:
+                      # Проверяем, что закрытые свечи после FVG (до текущей) НЕ перекрывали зону на 85%+
+                      closed_after = candles[i + 3:-1]
+                      if closed_after:
+                          prev_max_high = max(float(c["high"]) for c in closed_after)
+                          if prev_max_high > c1_low:
+                              continue
+                          prev_fill = ((prev_max_high - c3_high) / gap_size) * 100
+                          if prev_fill >= MIN_FILL_PCT:
+                              continue
+
+                      # Проверяем, что именно ТЕКУЩАЯ свеча (или её хвост) прямо сейчас заполнила FVG на 85-100%
+                      if curr_high > c1_low:
                           continue
 
-                      fill_pct = ((max_retrace - c3_high) / gap_size) * 100
+                      curr_fill_pct = ((curr_high - c3_high) / gap_size) * 100
 
-                      if MIN_FILL_PCT <= fill_pct <= MAX_FILL_PCT and current_price <= c1_low:
+                      # Текущая цена должна быть внутри FVG или не ниже 1.5% от нижней границы зоны
+                      near_zone = current_price >= c3_high * 0.985 and current_price <= c1_low
+
+                      if MIN_FILL_PCT <= curr_fill_pct <= MAX_FILL_PCT and near_zone:
                           return {
                               "symbol": symbol.replace("-", ""),
                               "tf": interval.upper(),
-                              "fill": round(fill_pct, 1),
+                              "fill": round(curr_fill_pct, 1),
                               "zone_low": c3_high,
                               "zone_high": c1_low,
                               "price": current_price
@@ -109,7 +124,7 @@ jobs:
                       time.sleep(0.05)
 
               if found:
-                  lines = [f"📉 <b>Bearish FVG (85–100%) на BingX</b> (проверено {len(symbols)} пар):\n"]
+                  lines = [f"🎯 <b>Актуальные Bearish FVG (85–100%) прямо сейчас на BingX</b> (проверено {len(symbols)} крипто-пар):\n"]
                   for item in found[:35]:
                       lines.append(
                           f"• <b>{item['symbol']}</b> [{item['tf']}] — перекрыто <b>{item['fill']}%</b>\n"
@@ -117,7 +132,7 @@ jobs:
                       )
                   send_telegram("\n".join(lines))
               else:
-                  send_telegram(f"✅ Проверено {len(symbols)} фьючерсов на BingX. Подходящих Bearish FVG (85–100%) сейчас нет.")
+                  send_telegram(f"✅ Проверено {len(symbols)} крипто-пар на BingX. Активных касаний Bearish FVG (85–100%) прямо сейчас нет.")
 
           if __name__ == "__main__":
               main()
