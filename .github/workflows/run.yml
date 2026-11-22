@@ -24,27 +24,31 @@ jobs:
           BOT_TOKEN = os.environ["BOT_TOKEN"]
           CHAT_ID = os.environ["CHAT_ID"]
 
-          BYBIT_BASE = "https://" + "api" + ".bybit" + ".com"
+          MIRRORS = [
+              "https://" + "api" + ".bytick" + ".com",
+              "https://" + "api" + ".bybit" + ".com"
+          ]
           MIN_FILL_PCT = 85.0
           MAX_FILL_PCT = 100.0
 
-          def get_with_retry(url, params=None, retries=3):
-              if params:
-                  url = f"{url}?{urllib.parse.urlencode(params)}"
-              for attempt in range(retries):
-                  try:
-                      req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                      with urllib.request.urlopen(req, timeout=10) as resp:
-                          data = json.loads(resp.read().decode("utf-8"))
-                          if data.get("retCode") == 0:
-                              return data["result"]
-                  except Exception:
-                      pass
-                  time.sleep(1 + attempt)
+          def get_with_retry(path, params=None, retries=2):
+              query = f"?{urllib.parse.urlencode(params)}" if params else ""
+              for base in MIRRORS:
+                  url = f"{base}{path}{query}"
+                  for attempt in range(retries):
+                      try:
+                          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                          with urllib.request.urlopen(req, timeout=10) as resp:
+                              data = json.loads(resp.read().decode("utf-8"))
+                              if data.get("retCode") == 0:
+                                  return data["result"]
+                      except Exception:
+                          pass
+                      time.sleep(0.5 + attempt)
               return None
 
           def get_usdt_symbols():
-              res = get_with_retry(f"{BYBIT_BASE}/v5/market/instruments-info", {"category": "linear", "limit": 1000})
+              res = get_with_retry("/v5/market/instruments-info", {"category": "linear", "limit": 1000})
               if not res:
                   return []
               return [
@@ -53,7 +57,7 @@ jobs:
               ]
 
           def check_bearish_fvg(symbol, interval):
-              res = get_with_retry(f"{BYBIT_BASE}/v5/market/kline", {"category": "linear", "symbol": symbol, "interval": interval, "limit": 15})
+              res = get_with_retry("/v5/market/kline", {"category": "linear", "symbol": symbol, "interval": interval, "limit": 15})
               if not res or len(res["list"]) < 5:
                   return None
 
@@ -95,6 +99,7 @@ jobs:
           def main():
               symbols = get_usdt_symbols()
               if not symbols:
+                  send_telegram("⚠️ Не удалось получить список монет с Bybit (ошибка доступа API).")
                   return
 
               found = []
@@ -103,16 +108,18 @@ jobs:
                       hit = check_bearish_fvg(sym, tf)
                       if hit:
                           found.append(hit)
-                      time.sleep(0.05)
+                      time.sleep(0.03)
 
               if found:
-                  lines = ["📉 <b>Bearish FVG (перекрытие 85–100%) на Bybit:</b>\n"]
+                  lines = [f"📉 <b>Bearish FVG (85–100%) на Bybit</b> (проверено {len(symbols)} монет):\n"]
                   for item in found:
                       lines.append(
                           f"• <b>{item['symbol']}</b> [{item['tf']}] — перекрыто <b>{item['fill']}%</b>\n"
-                          f"  Зона FVG: <code>{item['zone_low']}</code> – <code>{item['zone_high']}</code> (тек. цена: {item['price']})"
+                          f"  Зона FVG: <code>{item['zone_low']}</code> – <code>{item['zone_high']}</code> (цена: {item['price']})"
                       )
                   send_telegram("\n".join(lines))
+              else:
+                  send_telegram(f"✅ Проверено {len(symbols)} монет на Bybit. Подходящих Bearish FVG (85–100%) сейчас нет.")
 
           if __name__ == "__main__":
               main()
