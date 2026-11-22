@@ -1,0 +1,119 @@
+name: Bybit FVG Scanner
+
+on:
+  schedule:
+    - cron: '5 */2 * * *'
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Bybit FVG Scanner
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          python3 - << 'EOF'
+          import os
+          import time
+          import json
+          import urllib.request
+          import urllib.parse
+
+          BOT_TOKEN = os.environ["BOT_TOKEN"]
+          CHAT_ID = os.environ["CHAT_ID"]
+
+          BYBIT_BASE = "https://" + "api" + ".bybit" + ".com"
+          MIN_FILL_PCT = 85.0
+          MAX_FILL_PCT = 100.0
+
+          def get_with_retry(url, params=None, retries=3):
+              if params:
+                  url = f"{url}?{urllib.parse.urlencode(params)}"
+              for attempt in range(retries):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                      with urllib.request.urlopen(req, timeout=10) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                          if data.get("retCode") == 0:
+                              return data["result"]
+                  except Exception:
+                      pass
+                  time.sleep(1 + attempt)
+              return None
+
+          def get_usdt_symbols():
+              res = get_with_retry(f"{BYBIT_BASE}/v5/market/instruments-info", {"category": "linear", "limit": 1000})
+              if not res:
+                  return []
+              return [
+                  item["symbol"] for item in res["list"]
+                  if item["quoteCoin"] == "USDT" and item["status"] == "Trading" and item["contractType"] == "LinearPerpetual"
+              ]
+
+          def check_bearish_fvg(symbol, interval):
+              res = get_with_retry(f"{BYBIT_BASE}/v5/market/kline", {"category": "linear", "symbol": symbol, "interval": interval, "limit": 15})
+              if not res or len(res["list"]) < 5:
+                  return None
+
+              candles = list(reversed(res["list"]))
+              current_price = float(candles[-1][4])
+
+              for i in range(len(candles) - 4, 0, -1):
+                  c1_low = float(candles[i][3])
+                  c3_high = float(candles[i + 2][2])
+
+                  if c1_low > c3_high:
+                      gap_size = c1_low - c3_high
+                      subsequent_highs = [float(c[2]) for c in candles[i + 3:]]
+                      max_retrace = max(subsequent_highs) if subsequent_highs else current_price
+
+                      if max_retrace > c1_low:
+                          continue
+
+                      fill_pct = ((max_retrace - c3_high) / gap_size) * 100
+
+                      if MIN_FILL_PCT <= fill_pct <= MAX_FILL_PCT and current_price <= c1_low:
+                          return {
+                              "symbol": symbol,
+                              "tf": "1D" if interval == "D" else "1W",
+                              "fill": round(fill_pct, 1),
+                              "zone_low": c3_high,
+                              "zone_high": c1_low,
+                              "price": current_price
+                          }
+              return None
+
+          def send_telegram(text):
+              tg_host = "https://" + "api" + ".telegram" + ".org"
+              url = f"{tg_host}/bot{BOT_TOKEN}/sendMessage"
+              payload = json.dumps({"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML"}).encode("utf-8")
+              req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+              urllib.request.urlopen(req, timeout=10)
+
+          def main():
+              symbols = get_usdt_symbols()
+              if not symbols:
+                  return
+
+              found = []
+              for sym in symbols:
+                  for tf in ["D", "W"]:
+                      hit = check_bearish_fvg(sym, tf)
+                      if hit:
+                          found.append(hit)
+                      time.sleep(0.05)
+
+              if found:
+                  lines = ["📉 <b>Bearish FVG (перекрытие 85–100%) на Bybit:</b>\n"]
+                  for item in found:
+                      lines.append(
+                          f"• <b>{item['symbol']}</b> [{item['tf']}] — перекрыто <b>{item['fill']}%</b>\n"
+                          f"  Зона FVG: <code>{item['zone_low']}</code> – <code>{item['zone_high']}</code> (тек. цена: {item['price']})"
+                      )
+                  send_telegram("\n".join(lines))
+
+          if __name__ == "__main__":
+              main()
+          EOF
