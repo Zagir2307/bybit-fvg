@@ -20,6 +20,7 @@ jobs:
           import json
           import urllib.request
           import urllib.parse
+          from concurrent.futures import ThreadPoolExecutor
 
           BOT_TOKEN = os.environ["BOT_TOKEN"]
           CHAT_ID = os.environ["CHAT_ID"]
@@ -43,7 +44,7 @@ jobs:
                               return data["data"]
                   except Exception:
                       pass
-                  time.sleep(0.5 + attempt)
+                  time.sleep(0.4 + attempt * 0.5)
               return None
 
           def get_usdt_symbols():
@@ -131,6 +132,14 @@ jobs:
                       }
               return None
 
+          def scan_symbol(sym):
+              hits = []
+              for tf in ["1d", "1w"]:
+                  hit = check_bearish_fvg(sym, tf)
+                  if hit:
+                      hits.append(hit)
+              return hits
+
           def send_telegram(text):
               tg_host = "https://" + "api" + ".telegram" + ".org"
               url = f"{tg_host}/bot{BOT_TOKEN}/sendMessage"
@@ -145,12 +154,10 @@ jobs:
                   return
 
               found = []
-              for sym in symbols:
-                  for tf in ["1d", "1w"]:
-                      hit = check_bearish_fvg(sym, tf)
-                      if hit:
-                          found.append(hit)
-                      time.sleep(0.05)
+              with ThreadPoolExecutor(max_workers=8) as executor:
+                  for res_list in executor.map(scan_symbol, symbols):
+                      if res_list:
+                          found.extend(res_list)
 
               if found:
                   lines = [f"🎯 <b>Ранние Bearish FVG у зоны сопротивления (откат от FVG ≤7%) на BingX</b> (проверено {len(symbols)} пар):\n"]
