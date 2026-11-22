@@ -2,7 +2,7 @@ name: BingX FVG Scanner
 
 on:
   schedule:
-    - cron: '5 */2 * * *'
+    - cron: '37 */2 * * *'
   workflow_dispatch:
 
 jobs:
