@@ -14,19 +14,13 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
-        shell: python
         run: |
-          import os
-          import math
-          import time
-          import json
-          import urllib.request
-          import urllib.parse
+          cat << 'EOF' > scan.py
+          import os, math, time, json, urllib.request, urllib.parse
           from concurrent.futures import ThreadPoolExecutor
 
           BOT_TOKEN = os.environ["BOT_TOKEN"]
           CHAT_ID = os.environ["CHAT_ID"]
-
           BINGX_BASE = "https://bingx.com"
           MIN_FILL_PCT = 85.0
           MAX_SWEEP_PRICE_PCT = 5.0
@@ -35,7 +29,6 @@ jobs:
           MIN_FVG_SIZE_PCT = 2.0
           MIN_ROOM_TO_LOW_PCT = 5.0
           MAX_BTC_CORR = 0.40
-
           BTC_RETURNS = {}
 
           def get_with_retry(path, params=None, retries=3):
@@ -57,10 +50,10 @@ jobs:
               sorted_c = sorted(candles, key=lambda x: int(x["time"]))
               ret_map = {}
               for idx in range(1, len(sorted_c)):
-                  prev_c = float(sorted_c[idx - 1]["close"])
-                  curr_c = float(sorted_c[idx]["close"])
-                  if prev_c > 0:
-                      ret_map[int(sorted_c[idx]["time"])] = (curr_c - prev_c) / prev_c
+                  p_c = float(sorted_c[idx - 1]["close"])
+                  c_c = float(sorted_c[idx]["close"])
+                  if p_c > 0:
+                      ret_map[int(sorted_c[idx]["time"])] = (c_c - p_c) / p_c
               return ret_map
 
           def calc_btc_correlation(candles, interval):
@@ -71,24 +64,18 @@ jobs:
               common = sorted(set(coin_map.keys()) & set(btc_map.keys()))[-30:]
               if len(common) < 15:
                   return None
-
               x = [coin_map[t] for t in common]
               y = [btc_map[t] for t in common]
               n = len(x)
-              mx = sum(x) / n
-              my = sum(y) / n
-
+              mx, my = sum(x) / n, sum(y) / n
               num = sum((a - mx) * (b - my) for a, b in zip(x, y))
               dx = math.sqrt(sum((a - mx) ** 2 for a in x))
               dy = math.sqrt(sum((b - my) ** 2 for b in y))
-              if dx == 0 or dy == 0:
-                  return None
-              return num / (dx * dy)
+              return None if (dx == 0 or dy == 0) else (num / (dx * dy))
 
           def load_btc_reference():
               for tf in ["1d", "1w"]:
-                  p = {"symbol": "BTC-USDT", "interval": tf, "limit": 150}
-                  res = get_with_retry("/openApi/swap/v3/quote/klines", p)
+                  res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": 150})
                   if res and len(res) > 15:
                       BTC_RETURNS[tf] = get_returns_map(res[:-1])
 
@@ -96,110 +83,59 @@ jobs:
               res = get_with_retry("/openApi/swap/v2/quote/contracts")
               if not res:
                   return []
-              out = []
-              for item in res:
-                  if item.get("currency") != "USDT":
-                      continue
-                  if item.get("status") != 1:
-                      continue
-                  sym = item["symbol"]
-                  if sym == "BTC-USDT" or sym.startswith("NCSK"):
-                      continue
-                  out.append(sym)
-              return out
+              return [i["symbol"] for i in res if i.get("currency") == "USDT" and i.get("status") == 1 and i["symbol"] != "BTC-USDT" and not i["symbol"].startswith("NCSK")]
 
           def check_bearish_fvg(symbol, interval):
-              p = {"symbol": symbol, "interval": interval, "limit": 150}
-              res = get_with_retry("/openApi/swap/v3/quote/klines", p)
+              res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 150})
               if not res or len(res) < 15:
                   return None
-
               candles = sorted(res, key=lambda x: int(x["time"]))
-              curr = candles[-1]
-              price = float(curr["close"])
-              high = float(curr["high"])
+              price = float(candles[-1]["close"])
+              high = float(candles[-1]["high"])
               if price <= 0:
                   return None
-
               hist_low = min(float(c["low"]) for c in candles)
               room_down = ((price - hist_low) / price) * 100
               if room_down < MIN_ROOM_TO_LOW_PCT:
                   return None
-
               corr = calc_btc_correlation(candles, interval)
               if corr is None or abs(corr) > MAX_BTC_CORR:
                   return None
-
               start_idx = max(0, len(candles) - 20)
               for i in range(len(candles) - 4, start_idx, -1):
                   c1_low = float(candles[i]["low"])
                   c3_high = float(candles[i + 2]["high"])
-
                   if c1_low > c3_high:
                       gap = c1_low - c3_high
                       if (gap / c3_high) * 100 < MIN_FVG_SIZE_PCT:
                           continue
-
                       closed_after = candles[i + 3:-1]
-                      if closed_after:
-                          old_max = max(float(c["high"]) for c in closed_after)
-                          if ((old_max - c3_high) / gap) * 100 >= MIN_FILL_PCT:
-                              continue
-
-                      low_after = min(float(c["low"]) for c in candles[i + 2:])
-                      if low_after <= hist_low * 1.02:
+                      if closed_after and ((max(float(c["high"]) for c in closed_after) - c3_high) / gap) * 100 >= MIN_FILL_PCT:
                           continue
-
+                      if min(float(c["low"]) for c in candles[i + 2:]) <= hist_low * 1.02:
+                          continue
                       peak = max(float(c["high"]) for c in candles[:i + 2])
-                      if ((peak - price) / peak) * 100 < MIN_DROP_FROM_PEAK_PCT:
+                      if ((peak - price) / peak) * 100 < MIN_DROP_FROM_PEAK_PCT or high >= peak:
                           continue
-                      if high >= peak:
-                          continue
-
                       fill = ((high - c3_high) / gap) * 100
                       if fill < MIN_FILL_PCT:
                           continue
-
                       sweep = ((high - c1_low) / c1_low) * 100
                       if sweep > MAX_SWEEP_PRICE_PCT:
                           continue
-
                       pb = max(0.0, ((c1_low - price) / c1_low) * 100)
-                      if pb > MAX_PULLBACK_PCT:
+                      if pb > MAX_PULLBACK_PCT or price < c3_high * 0.99:
                           continue
-
-                      if price < c3_high * 0.99:
-                          continue
-
-                      st = f"заполнен <b>{round(fill, 1)}%</b>"
-                      if sweep > 0:
-                          st = f"перекрыт 100% + сбор ликвидности <b>+{round(sweep, 1)}%</b>"
-
-                      return {
-                          "symbol": symbol.replace("-", ""),
-                          "tf": interval.upper(),
-                          "status": st,
-                          "pullback": round(pb, 1),
-                          "room_down": round(room_down, 1),
-                          "corr": round(corr, 2),
-                          "zone_low": c3_high,
-                          "zone_high": c1_low,
-                          "price": price
-                      }
+                      st = f"перекрыт 100% + сбор ликвидности <b>+{round(sweep, 1)}%</b>" if sweep > 0 else f"заполнен <b>{round(fill, 1)}%</b>"
+                      return {"symbol": symbol.replace("-", ""), "tf": interval.upper(), "status": st, "pullback": round(pb, 1), "room_down": round(room_down, 1), "corr": round(corr, 2), "zone_low": c3_high, "zone_high": c1_low, "price": price}
               return None
 
           def scan_symbol(sym):
-              hits = []
-              for tf in ["1d", "1w"]:
-                  hit = check_bearish_fvg(sym, tf)
-                  if hit:
-                      hits.append(hit)
-              return hits
+              return [h for h in (check_bearish_fvg(sym, "1d"), check_bearish_fvg(sym, "1w")) if h]
 
           def send_telegram(text):
               url = f"https://telegram.org{BOT_TOKEN}/sendMessage"
-              chunks = []
-              cur = ""
+              chunks, cur = [], ""
               for line in text.split("\n"):
                   if len(cur) + len(line) + 1 > 3800:
                       chunks.append(cur)
@@ -208,7 +144,6 @@ jobs:
                       cur += ("\n" if cur else "") + line
               if cur:
                   chunks.append(cur)
-
               for ch in chunks:
                   data = json.dumps({"chat_id": CHAT_ID, "text": ch, "parse_mode": "HTML"}).encode("utf-8")
                   req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
@@ -216,34 +151,28 @@ jobs:
                       urllib.request.urlopen(req, timeout=10)
                   except Exception:
                       fb = json.dumps({"chat_id": CHAT_ID, "text": ch}).encode("utf-8")
-                      req2 = urllib.request.Request(url, data=fb, headers={"Content-Type": "application/json"})
-                      urllib.request.urlopen(req2, timeout=10)
+                      urllib.request.urlopen(urllib.request.Request(url, data=fb, headers={"Content-Type": "application/json"}), timeout=10)
                   time.sleep(0.5)
 
           def main():
               load_btc_reference()
               if not BTC_RETURNS:
-                  send_telegram("Не удалось загрузить свечи BTC-USDT.")
-                  return
-
+                  return send_telegram("Не удалось загрузить свечи BTC-USDT.")
               symbols = get_usdt_symbols()
               if not symbols:
-                  send_telegram("Не удалось получить список фьючерсов BingX.")
-                  return
-
+                  return send_telegram("Не удалось получить список фьючерсов BingX.")
               found = []
               with ThreadPoolExecutor(max_workers=4) as ex:
                   for res in ex.map(scan_symbol, symbols):
-                      if res:
-                          found.extend(res)
+                      found.extend(res)
+              if not found:
+                  return send_telegram(f"✅ Проверено {len(symbols)} крипто-пар на BingX. Подходящих независимых Bearish FVG прямо сейчас нет.")
+              found.sort(key=lambda x: abs(x["corr"]))
+              lines = [f"🎯 <b>Крупные Bearish FVG без корреляции с BTC (откат от FVG до 7%) на BingX</b> (проверено {len(symbols)} пар):\n"]
+              for it in found[:35]:
+                  lines.append(f"• <b>{it['symbol']}</b> [{it['tf']}] — {it['status']}, откат от FVG <b>{it['pullback']}%</b> (до дна -{it['room_down']}%)\n  Зона FVG: <code>{it['zone_low']}</code> – <code>{it['zone_high']}</code> (цена: {it['price']})")
+              send_telegram("\n".join(lines))
 
-              if found:
-                  found.sort(key=lambda x: abs(x["corr"]))
-                  header = f"🎯 <b>Крупные Bearish FVG без корреляции с BTC (откат от FVG до 7%) на BingX</b> (проверено {len(symbols)} пар):\n"
-                  lines = [header]
-                  for it in found[:35]:
-                      l1 = f"• <b>{it['symbol']}</b> [{it['tf']}] — {it['status']}, откат от FVG <b>{it['pullback']}%</b> (до дна -{it['room_down']}%)"
-                      l2 = f"  Зона FVG: <code>{it['zone_low']}</code> – <code>{it['zone_high']}</code> (цена: {it['price']})"
-                      lines.append(l1 + "\n" + l2)
-                  send_telegram("\n".join(lines))
-              else:
+          main()
+          EOF
+          python3 scan.py
