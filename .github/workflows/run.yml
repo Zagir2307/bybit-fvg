@@ -26,43 +26,75 @@ jobs:
           MAX_SWEEP_PRICE_PCT = 5.0
           MAX_PULLBACK_PCT = 7.0
           MIN_DROP_FROM_PEAK_PCT = 5.0
-          MIN_FVG_SIZE_PCT = 2.0
-          MIN_ROOM_TO_LOW_PCT = 5.0
+          MIN_FVG_SIZE_PCT = 3.5
+          MIN_ROOM_TO_LOW_PCT = 15.0
           MAX_BTC_CORR = 0.40
           BTC_RETURNS = {}
 
-          def get_with_retry(path, params=None, retries=3):
-              query = f"?{urllib.parse.urlencode(params)}" if params else ""
-              url = f"{BINGX_BASE}{path}{query}"
+          def fetch_json(url, retries=3):
               for attempt in range(retries):
                   try:
                       req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
                       with urllib.request.urlopen(req, timeout=10) as resp:
-                          data = json.loads(resp.read().decode("utf-8"))
-                          if data.get("code") == 0:
-                              return data["data"]
+                          return json.loads(resp.read().decode("utf-8"))
                   except Exception:
                       pass
                   time.sleep(0.4 + attempt * 0.5)
               return None
 
-          def get_returns_map(candles):
-              sorted_c = sorted(candles, key=lambda x: int(x["time"]))
-              ret_map = {}
-              for idx in range(1, len(sorted_c)):
-                  p_c = float(sorted_c[idx - 1]["close"])
-                  c_c = float(sorted_c[idx]["close"])
-                  if p_c > 0:
-                      ret_map[int(sorted_c[idx]["time"])] = (c_c - p_c) / p_c
-              return ret_map
+          def get_bingx(path, params=None, retries=3):
+              q = f"?{urllib.parse.urlencode(params)}" if params else ""
+              data = fetch_json(f"{BINGX_BASE}{path}{q}", retries)
+              if data and data.get("code") == 0:
+                  return data["data"]
+              return None
 
-          def calc_btc_correlation(candles, interval):
-              btc_map = BTC_RETURNS.get(interval)
+          def build_returns(pairs):
+              pairs.sort(key=lambda x: x[0])
+              ret = {}
+              for i in range(1, len(pairs)):
+                  p_c, c_c = pairs[i - 1][1], pairs[i][1]
+                  if p_c > 0:
+                      ret[pairs[i][0]] = (c_c - p_c) / p_c
+              return ret
+
+          def load_btc_tf(tf, limit):
+              res = get_bingx("/openApi/swap/v3/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": limit}, 3)
+              if not res:
+                  res = get_bingx("/openApi/swap/v2/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": limit}, 2)
+              if res and len(res) > 15:
+                  pairs = [(int(c["time"]) // 3600000, float(c["close"])) for c in res[:-1]]
+                  return build_returns(pairs)
+
+              bybit_tf = {"1h": "60", "1d": "D", "1w": "W"}[tf]
+              b_data = fetch_json(f"https://bybit.com{bybit_tf}&limit={limit}", 2)
+              if b_data and b_data.get("retCode") == 0:
+                  lst = b_data.get("result", {}).get("list", [])
+                  if len(lst) > 15:
+                      pairs = [(int(c[0]) // 3600000, float(c[4])) for c in lst[1:]]
+                      return build_returns(pairs)
+
+              bn_data = fetch_json(f"https://binance.com{tf}&limit={limit}", 2)
+              if isinstance(bn_data, list) and len(bn_data) > 15:
+                  pairs = [(int(c[0]) // 3600000, float(c[4])) for c in bn_data[:-1]]
+                  return build_returns(pairs)
+              return None
+
+          def load_btc_reference():
+              for tf, lim in [("1h", 36), ("1d", 60), ("1w", 60)]:
+                  r = load_btc_tf(tf, lim)
+                  if r:
+                      BTC_RETURNS[tf] = r
+
+          def calc_corr(candles, tf, min_pts, take_last):
+              btc_map = BTC_RETURNS.get(tf)
               if not btc_map:
-                  return 0.0
-              coin_map = get_returns_map(candles[:-1])
-              common = sorted(set(coin_map.keys()) & set(btc_map.keys()))[-30:]
-              if len(common) < 15:
+                  return None
+              sorted_c = sorted(candles, key=lambda x: int(x["time"]))[:-1]
+              pairs = [(int(c["time"]) // 3600000, float(c["close"])) for c in sorted_c]
+              coin_map = build_returns(pairs)
+              common = sorted(set(coin_map.keys()) & set(btc_map.keys()))[-take_last:]
+              if len(common) < min_pts:
                   return None
               x = [coin_map[t] for t in common]
               y = [btc_map[t] for t in common]
@@ -73,22 +105,14 @@ jobs:
               dy = math.sqrt(sum((b - my) ** 2 for b in y))
               return None if (dx == 0 or dy == 0) else (num / (dx * dy))
 
-          def load_btc_reference():
-              for tf in ["1d", "1w"]:
-                  res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": 150}, retries=5)
-                  if not res:
-                      res = get_with_retry("/openApi/swap/v2/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": 150}, retries=3)
-                  if res and len(res) > 15:
-                      BTC_RETURNS[tf] = get_returns_map(res[:-1])
-
           def get_usdt_symbols():
-              res = get_with_retry("/openApi/swap/v2/quote/contracts")
+              res = get_bingx("/openApi/swap/v2/quote/contracts")
               if not res:
                   return []
               return [i["symbol"] for i in res if i.get("currency") == "USDT" and i.get("status") == 1 and i["symbol"] != "BTC-USDT" and not i["symbol"].startswith("NCSK")]
 
           def check_bearish_fvg(symbol, interval):
-              res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 150})
+              res = get_bingx("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 150})
               if not res or len(res) < 15:
                   return None
               candles = sorted(res, key=lambda x: int(x["time"]))
@@ -100,8 +124,8 @@ jobs:
               room_down = ((price - hist_low) / price) * 100
               if room_down < MIN_ROOM_TO_LOW_PCT:
                   return None
-              corr = calc_btc_correlation(candles, interval)
-              if corr is None or abs(corr) > MAX_BTC_CORR:
+              corr_tf = calc_corr(candles, interval, 15, 30)
+              if corr_tf is None or abs(corr_tf) > MAX_BTC_CORR:
                   return None
               start_idx = max(0, len(candles) - 20)
               for i in range(len(candles) - 4, start_idx, -1):
@@ -128,8 +152,15 @@ jobs:
                       pb = max(0.0, ((c1_low - price) / c1_low) * 100)
                       if pb > MAX_PULLBACK_PCT or price < c3_high * 0.99:
                           continue
+                      h1_res = get_bingx("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": "1h", "limit": 36})
+                      if not h1_res or len(h1_res) < 15:
+                          continue
+                      corr_1h = calc_corr(h1_res, "1h", 12, 24)
+                      if corr_1h is None or abs(corr_1h) > MAX_BTC_CORR:
+                          continue
                       st = f"перекрыт 100% + сбор ликвидности <b>+{round(sweep, 1)}%</b>" if sweep > 0 else f"заполнен <b>{round(fill, 1)}%</b>"
-                      return {"symbol": symbol.replace("-", ""), "tf": interval.upper(), "status": st, "pullback": round(pb, 1), "room_down": round(room_down, 1), "corr": round(corr, 2), "zone_low": c3_high, "zone_high": c1_low, "price": price}
+                      score = max(abs(corr_tf), abs(corr_1h))
+                      return {"symbol": symbol.replace("-", ""), "tf": interval.upper(), "status": st, "pullback": round(pb, 1), "room_down": round(room_down, 1), "score": score, "zone_low": c3_high, "zone_high": c1_low, "price": price}
               return None
 
           def scan_symbol(sym):
@@ -159,6 +190,8 @@ jobs:
 
           def main():
               load_btc_reference()
+              if len(BTC_RETURNS) < 3:
+                  return send_telegram("⚠️ Не удалось загрузить эталонные свечи BTC для проверки корреляции.")
               symbols = get_usdt_symbols()
               if not symbols:
                   return send_telegram("Не удалось получить список фьючерсов BingX.")
@@ -167,13 +200,3 @@ jobs:
                   for res in ex.map(scan_symbol, symbols):
                       found.extend(res)
               if not found:
-                  return send_telegram(f"✅ Проверено {len(symbols)} крипто-пар на BingX. Подходящих независимых Bearish FVG прямо сейчас нет.")
-              found.sort(key=lambda x: abs(x["corr"]))
-              lines = [f"🎯 <b>Крупные Bearish FVG без корреляции с BTC (откат от FVG до 7%) на BingX</b> (проверено {len(symbols)} пар):\n"]
-              for it in found[:35]:
-                  lines.append(f"• <b>{it['symbol']}</b> [{it['tf']}] — {it['status']}, откат от FVG <b>{it['pullback']}%</b> (до дна -{it['room_down']}%)\n  Зона FVG: <code>{it['zone_low']}</code> – <code>{it['zone_high']}</code> (цена: {it['price']})")
-              send_telegram("\n".join(lines))
-
-          main()
-          EOF
-          python3 scan.py
