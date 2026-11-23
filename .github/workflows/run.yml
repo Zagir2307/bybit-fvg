@@ -27,7 +27,7 @@ jobs:
           BOT_TOKEN = os.environ["BOT_TOKEN"]
           CHAT_ID = os.environ["CHAT_ID"]
 
-          BINGX_BASE = "https://" + "open-api" + ".bingx" + ".com"
+          BINGX_BASE = "https://bingx.com"
           MIN_FILL_PCT = 85.0
           MAX_SWEEP_PRICE_PCT = 5.0
           MAX_PULLBACK_PCT = 7.0
@@ -198,9 +198,7 @@ jobs:
               return hits
 
           def send_telegram(text):
-              tg_host = "https://" + "api" + ".telegram" + ".org"
-              url = f"{tg_host}/bot{BOT_TOKEN}/sendMessage"
-
+              url = f"https://telegram.org{BOT_TOKEN}/sendMessage"
               chunks = []
               current_chunk = ""
               for line in text.split("\n"):
@@ -217,8 +215,7 @@ jobs:
                   req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
                   try:
                       urllib.request.urlopen(req, timeout=10)
-                  except Exception as e:
-                      print("Telegram HTML error:", e)
+                  except Exception:
                       fallback = json.dumps({"chat_id": CHAT_ID, "text": chunk}).encode("utf-8")
                       req2 = urllib.request.Request(url, data=fallback, headers={"Content-Type": "application/json"})
                       urllib.request.urlopen(req2, timeout=10)
@@ -243,3 +240,5 @@ jobs:
 
               if found:
                   found.sort(key=lambda x: abs(x["corr"]))
+                  lines = [f"🎯 <b>Крупные Bearish FVG без корреляции с BTC (откат от FVG до 7%) на BingX</b> (проверено {len(symbols)} пар):\n"]
+                  for item in found[:35]:
