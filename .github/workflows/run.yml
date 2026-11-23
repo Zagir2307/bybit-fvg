@@ -34,7 +34,7 @@ jobs:
           MIN_DROP_FROM_PEAK_PCT = 5.0 # Минимальное падение от пика до текущей цены (%)
           MIN_FVG_SIZE_PCT = 2.0       # Минимальная ширина самого FVG (%)
           MIN_ROOM_TO_LOW_PCT = 5.0    # Мин. запас падения вниз до исторического дна (%)
-          MAX_BTC_CORR = 0.40          # Макс. допустимая корреляция с BTC (от 0 до 1; <= 0.4 = не коррелирует)
+          MAX_BTC_CORR = 0.40          # Макс. допустимая корреляция с BTC (<= 0.4 = не коррелирует)
 
           BTC_RETURNS = {}
 
@@ -115,6 +115,9 @@ jobs:
 
               all_lows = [float(c["low"]) for c in candles]
               historical_low = min(all_lows)
+
+              if current_price <= 0:
+                  return None
 
               room_to_low_pct = ((current_price - historical_low) / current_price) * 100
               if room_to_low_pct < MIN_ROOM_TO_LOW_PCT:
@@ -197,7 +200,7 @@ jobs:
           def send_telegram(text):
               tg_host = "https://" + "api" + ".telegram" + ".org"
               url = f"{tg_host}/bot{BOT_TOKEN}/sendMessage"
-              
+
               chunks = []
               current_chunk = ""
               for line in text.split("\n"):
@@ -212,25 +215,23 @@ jobs:
               for chunk in chunks:
                   payload = json.dumps({"chat_id": CHAT_ID, "text": chunk, "parse_mode": "HTML"}).encode("utf-8")
                   req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-                  urllib.request.urlopen(req, timeout=10)
+                  try:
+                      urllib.request.urlopen(req, timeout=10)
+                  except Exception as e:
+                      print("Telegram HTML error:", e)
+                      fallback = json.dumps({"chat_id": CHAT_ID, "text": chunk}).encode("utf-8")
+                      req2 = urllib.request.Request(url, data=fallback, headers={"Content-Type": "application/json"})
+                      urllib.request.urlopen(req2, timeout=10)
                   time.sleep(0.5)
 
           def main():
               load_btc_reference()
               if not BTC_RETURNS:
-                  send_telegram("⚠️ Не удалось загрузить свечи BTC-USDT для расчёта корреляции.")
+                  send_telegram("Не удалось загрузить свечи BTC-USDT для расчёта корреляции.")
                   return
 
               symbols = get_usdt_symbols()
               if not symbols:
-                  send_telegram("⚠️ Не удалось получить список фьючерсов с BingX (ошибка доступа API).")
+                  send_telegram("Не удалось получить список фьючерсов с BingX (ошибка доступа API).")
                   return
 
-              found = []
-              with ThreadPoolExecutor(max_workers=4) as executor:
-                  for res_list in executor.map(scan_symbol, symbols):
-                      if res_list:
-                          found.extend(res_list)
-
-              if found:
-                  found.sort(key=lambda x: abs(x["corr"]))
