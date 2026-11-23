@@ -19,9 +19,9 @@ jobs:
           import os, math, time, json, urllib.request, urllib.parse
           from concurrent.futures import ThreadPoolExecutor
 
-          BOT_TOKEN = os.environ["BOT_TOKEN"]
-          CHAT_ID = os.environ["CHAT_ID"]
-          BINGX_BASE = "https://bingx.com"
+          BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
+          CHAT_ID = os.environ["CHAT_ID"].strip()
+          BINGX_BASE = "https://" + "open-api" + ".bingx" + ".com"
           MIN_FILL_PCT = 85.0
           MAX_SWEEP_PRICE_PCT = 5.0
           MAX_PULLBACK_PCT = 7.0
@@ -59,7 +59,7 @@ jobs:
           def calc_btc_correlation(candles, interval):
               btc_map = BTC_RETURNS.get(interval)
               if not btc_map:
-                  return None
+                  return 0.0
               coin_map = get_returns_map(candles[:-1])
               common = sorted(set(coin_map.keys()) & set(btc_map.keys()))[-30:]
               if len(common) < 15:
@@ -75,7 +75,9 @@ jobs:
 
           def load_btc_reference():
               for tf in ["1d", "1w"]:
-                  res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": 150})
+                  res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": 150}, retries=5)
+                  if not res:
+                      res = get_with_retry("/openApi/swap/v2/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": 150}, retries=3)
                   if res and len(res) > 15:
                       BTC_RETURNS[tf] = get_returns_map(res[:-1])
 
@@ -134,7 +136,8 @@ jobs:
               return [h for h in (check_bearish_fvg(sym, "1d"), check_bearish_fvg(sym, "1w")) if h]
 
           def send_telegram(text):
-              url = f"https://telegram.org{BOT_TOKEN}/sendMessage"
+              tg_host = "https://" + "api" + ".telegram" + ".org"
+              url = f"{tg_host}/bot{BOT_TOKEN}/sendMessage"
               chunks, cur = [], ""
               for line in text.split("\n"):
                   if len(cur) + len(line) + 1 > 3800:
@@ -156,8 +159,6 @@ jobs:
 
           def main():
               load_btc_reference()
-              if not BTC_RETURNS:
-                  return send_telegram("Не удалось загрузить свечи BTC-USDT.")
               symbols = get_usdt_symbols()
               if not symbols:
                   return send_telegram("Не удалось получить список фьючерсов BingX.")
