@@ -14,8 +14,8 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
+        shell: python
         run: |
-          python3 - << 'EOF'
           import os
           import math
           import time
@@ -28,13 +28,13 @@ jobs:
           CHAT_ID = os.environ["CHAT_ID"]
 
           BINGX_BASE = "https://" + "open-api" + ".bingx" + ".com"
-          MIN_FILL_PCT = 85.0          # Минимальное заполнение имбаланса (%)
-          MAX_SWEEP_PRICE_PCT = 5.0    # Макс. выход цены выше верхней границы FVG (%)
-          MAX_PULLBACK_PCT = 7.0       # Макс. откат вниз от верхней границы FVG до текущей цены (%)
-          MIN_DROP_FROM_PEAK_PCT = 5.0 # Минимальное падение от пика до текущей цены (%)
-          MIN_FVG_SIZE_PCT = 2.0       # Минимальная ширина самого FVG (%)
-          MIN_ROOM_TO_LOW_PCT = 5.0    # Мин. запас падения вниз до исторического дна (%)
-          MAX_BTC_CORR = 0.40          # Макс. допустимая корреляция с BTC (<= 0.4 = не коррелирует)
+          MIN_FILL_PCT = 85.0
+          MAX_SWEEP_PRICE_PCT = 5.0
+          MAX_PULLBACK_PCT = 7.0
+          MIN_DROP_FROM_PEAK_PCT = 5.0
+          MIN_FVG_SIZE_PCT = 2.0
+          MIN_ROOM_TO_LOW_PCT = 5.0
+          MAX_BTC_CORR = 0.40
 
           BTC_RETURNS = {}
 
@@ -235,3 +235,11 @@ jobs:
                   send_telegram("Не удалось получить список фьючерсов с BingX (ошибка доступа API).")
                   return
 
+              found = []
+              with ThreadPoolExecutor(max_workers=4) as executor:
+                  for res_list in executor.map(scan_symbol, symbols):
+                      if res_list:
+                          found.extend(res_list)
+
+              if found:
+                  found.sort(key=lambda x: abs(x["corr"]))
