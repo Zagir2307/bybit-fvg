@@ -8,6 +8,7 @@ on:
 jobs:
   scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Run BingX FVG Scanner
         env:
@@ -16,6 +17,7 @@ jobs:
         run: |
           python3 - << 'EOF'
           import os
+          import math
           import time
           import json
           import urllib.request
@@ -27,10 +29,14 @@ jobs:
 
           BINGX_BASE = "https://" + "open-api" + ".bingx" + ".com"
           MIN_FILL_PCT = 85.0          # Минимальное заполнение имбаланса (%)
-          MAX_SWEEP_PRICE_PCT = 5.0    # Макс. выход цены выше верхней границы FVG в % от цены (сбор ликвидности)
-          MAX_PULLBACK_PCT = 7.0       # Макс. откат вниз от верхней границы имбаланса до текущей цены (%)
-          MIN_DROP_FROM_PEAK_PCT = 5.0 # Минимальное общее падение от главного пика до текущей цены (%)
-          MIN_FVG_SIZE_PCT = 2.0       # Минимальная ширина самого FVG в % от цены (золотая середина)
+          MAX_SWEEP_PRICE_PCT = 5.0    # Макс. выход цены выше верхней границы FVG (%)
+          MAX_PULLBACK_PCT = 7.0       # Макс. откат вниз от верхней границы FVG до текущей цены (%)
+          MIN_DROP_FROM_PEAK_PCT = 5.0 # Минимальное падение от пика до текущей цены (%)
+          MIN_FVG_SIZE_PCT = 2.0       # Минимальная ширина самого FVG (%)
+          MIN_ROOM_TO_LOW_PCT = 5.0    # Мин. запас падения вниз до исторического дна (%)
+          MAX_BTC_CORR = 0.40          # Макс. допустимая корреляция с BTC (от 0 до 1; <= 0.4 = не коррелирует)
+
+          BTC_RETURNS = {}
 
           def get_with_retry(path, params=None, retries=3):
               query = f"?{urllib.parse.urlencode(params)}" if params else ""
@@ -47,6 +53,44 @@ jobs:
                   time.sleep(0.4 + attempt * 0.5)
               return None
 
+          def get_returns_map(candles):
+              sorted_c = sorted(candles, key=lambda x: int(x["time"]))
+              ret_map = {}
+              for idx in range(1, len(sorted_c)):
+                  prev_close = float(sorted_c[idx - 1]["close"])
+                  curr_close = float(sorted_c[idx]["close"])
+                  if prev_close > 0:
+                      ret_map[int(sorted_c[idx]["time"])] = (curr_close - prev_close) / prev_close
+              return ret_map
+
+          def calc_btc_correlation(candles, interval):
+              btc_map = BTC_RETURNS.get(interval)
+              if not btc_map:
+                  return None
+              coin_map = get_returns_map(candles[:-1])
+              common_times = sorted(set(coin_map.keys()) & set(btc_map.keys()))[-30:]
+              if len(common_times) < 15:
+                  return None
+
+              x = [coin_map[t] for t in common_times]
+              y = [btc_map[t] for t in common_times]
+              n = len(x)
+              mean_x = sum(x) / n
+              mean_y = sum(y) / n
+
+              num = sum((a - mean_x) * (b - mean_y) for a, b in zip(x, y))
+              den_x = math.sqrt(sum((a - mean_x) ** 2 for a in x))
+              den_y = math.sqrt(sum((b - mean_y) ** 2 for b in y))
+              if den_x == 0 or den_y == 0:
+                  return None
+              return num / (den_x * den_y)
+
+          def load_btc_reference():
+              for tf in ["1d", "1w"]:
+                  res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": 150})
+                  if res and len(res) > 15:
+                      BTC_RETURNS[tf] = get_returns_map(res[:-1])
+
           def get_usdt_symbols():
               res = get_with_retry("/openApi/swap/v2/quote/contracts")
               if not res:
@@ -55,18 +99,30 @@ jobs:
                   item["symbol"] for item in res
                   if item.get("currency") == "USDT"
                   and item.get("status") == 1
+                  and item["symbol"] != "BTC-USDT"
                   and not item["symbol"].startswith("NCSK")
               ]
 
           def check_bearish_fvg(symbol, interval):
-              res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 40})
-              if not res or len(res) < 6:
+              res = get_with_retry("/openApi/swap/v3/quote/klines", {"symbol": symbol, "interval": interval, "limit": 150})
+              if not res or len(res) < 15:
                   return None
 
               candles = sorted(res, key=lambda x: int(x["time"]))
               curr_candle = candles[-1]
               current_price = float(curr_candle["close"])
               curr_high = float(curr_candle["high"])
+
+              all_lows = [float(c["low"]) for c in candles]
+              historical_low = min(all_lows)
+
+              room_to_low_pct = ((current_price - historical_low) / current_price) * 100
+              if room_to_low_pct < MIN_ROOM_TO_LOW_PCT:
+                  return None
+
+              corr = calc_btc_correlation(candles, interval)
+              if corr is None or abs(corr) > MAX_BTC_CORR:
+                  return None
 
               start_idx = max(0, len(candles) - 20)
               for i in range(len(candles) - 4, start_idx, -1):
@@ -76,25 +132,25 @@ jobs:
                   if c1_low > c3_high:
                       gap_size = c1_low - c3_high
 
-                      # Отсекаем мелкие зазоры (оставляем FVG шириной от 2.0% и выше)
                       fvg_width_pct = (gap_size / c3_high) * 100
                       if fvg_width_pct < MIN_FVG_SIZE_PCT:
                           continue
 
-                      # Проверяем, что закрытые свечи ДО текущей не перекрывали FVG на 85%+
                       closed_after = candles[i + 3:-1]
                       if closed_after:
                           old_max = max(float(c["high"]) for c in closed_after)
                           if ((old_max - c3_high) / gap_size) * 100 >= MIN_FILL_PCT:
                               continue
 
-                      # Ищем главный пик на истории до образования FVG
+                      low_after_fvg = min(float(c["low"]) for c in candles[i + 2:])
+                      if low_after_fvg <= historical_low * 1.02:
+                          continue
+
                       peak_before_fvg = max(float(c["high"]) for c in candles[:i + 2])
                       drop_from_peak = ((peak_before_fvg - current_price) / peak_before_fvg) * 100
                       if drop_from_peak < MIN_DROP_FROM_PEAK_PCT:
                           continue
 
-                      # Тест зоны и сбор ликвидности должны происходить именно на ТЕКУЩЕЙ свече
                       if curr_high >= peak_before_fvg:
                           continue
 
@@ -102,17 +158,14 @@ jobs:
                       if fill_pct < MIN_FILL_PCT:
                           continue
 
-                      # Сбор ликвидности не дальше +5% от верхней границы FVG
                       sweep_above_pct = ((curr_high - c1_low) / c1_low) * 100
                       if sweep_above_pct > MAX_SWEEP_PRICE_PCT:
                           continue
 
-                      # Откат считается строго от ВЕРХНЕЙ границы имбаланса (c1_low) вниз до текущей цены
                       pullback_pct = max(0.0, ((c1_low - current_price) / c1_low) * 100)
                       if pullback_pct > MAX_PULLBACK_PCT:
                           continue
 
-                      # Цена не должна провалиться ниже нижней границы FVG более чем на 1%
                       if current_price < c3_high * 0.99:
                           continue
 
@@ -125,7 +178,8 @@ jobs:
                           "tf": interval.upper(),
                           "status": status_str,
                           "pullback": round(pullback_pct, 1),
-                          "drop": round(drop_from_peak, 1),
+                          "room_down": round(room_to_low_pct, 1),
+                          "corr": round(corr, 2),
                           "zone_low": c3_high,
                           "zone_high": c1_low,
                           "price": current_price
@@ -143,33 +197,40 @@ jobs:
           def send_telegram(text):
               tg_host = "https://" + "api" + ".telegram" + ".org"
               url = f"{tg_host}/bot{BOT_TOKEN}/sendMessage"
-              payload = json.dumps({"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML"}).encode("utf-8")
-              req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-              urllib.request.urlopen(req, timeout=10)
+              
+              chunks = []
+              current_chunk = ""
+              for line in text.split("\n"):
+                  if len(current_chunk) + len(line) + 1 > 3800:
+                      chunks.append(current_chunk)
+                      current_chunk = line
+                  else:
+                      current_chunk += ("\n" if current_chunk else "") + line
+              if current_chunk:
+                  chunks.append(current_chunk)
+
+              for chunk in chunks:
+                  payload = json.dumps({"chat_id": CHAT_ID, "text": chunk, "parse_mode": "HTML"}).encode("utf-8")
+                  req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+                  urllib.request.urlopen(req, timeout=10)
+                  time.sleep(0.5)
 
           def main():
+              load_btc_reference()
+              if not BTC_RETURNS:
+                  send_telegram("⚠️ Не удалось загрузить свечи BTC-USDT для расчёта корреляции.")
+                  return
+
               symbols = get_usdt_symbols()
               if not symbols:
                   send_telegram("⚠️ Не удалось получить список фьючерсов с BingX (ошибка доступа API).")
                   return
 
               found = []
-              with ThreadPoolExecutor(max_workers=8) as executor:
+              with ThreadPoolExecutor(max_workers=4) as executor:
                   for res_list in executor.map(scan_symbol, symbols):
                       if res_list:
                           found.extend(res_list)
 
               if found:
-                  lines = [f"🎯 <b>Крупные Bearish FVG у зоны сопротивления (откат от FVG ≤7%) на BingX</b> (проверено {len(symbols)} пар):\n"]
-                  for item in found[:35]:
-                      lines.append(
-                          f"• <b>{item['symbol']}</b> [{item['tf']}] — {item['status']}, откат от FVG <b>{item['pullback']}%</b> (от пика -{item['drop']}%)\n"
-                          f"  Зона FVG: <code>{item['zone_low']}</code> – <code>{item['zone_high']}</code> (цена: {item['price']})"
-                      )
-                  send_telegram("\n".join(lines))
-              else:
-                  send_telegram(f"✅ Проверено {len(symbols)} крипто-пар на BingX. Крупных касаний Bearish FVG прямо сейчас нет.")
-
-          if __name__ == "__main__":
-              main()
-          EOF
+                  found.sort(key=lambda x: abs(x["corr"]))
