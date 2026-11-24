@@ -1,4 +1,4 @@
-name: BingX 4H OB + FVG Magnet
+name: BingX 4H OB + FVG Magnet (4H/1H)
 on:
   schedule:
     - cron: '15 7-17 * * *'
@@ -35,9 +35,9 @@ jobs:
                       time.sleep(0.4 + i * 0.5)
               return None
 
-          def has_bullish_fvg_below(cs, pr):
+          def has_bullish_fvg_below(cs, pr, lookback=5):
               closed = cs[:-1]
-              for j in range(len(closed) - 3, max(0, len(closed) - 8), -1):
+              for j in range(len(closed) - 3, max(0, len(closed) - (lookback + 3)), -1):
                   c1h, c3l = float(closed[j]["high"]), float(closed[j+2]["low"])
                   if c3l > c1h and ((c3l - c1h) / c1h) * 100 >= 0.3:
                       after = closed[j+3:] + [cs[-1]]
@@ -61,10 +61,8 @@ jobs:
               pos = (pr - hlow) / (hhigh - hlow) if hhigh > hlow else 0
               if pos < 0.08 or pos > 0.65: return None
 
-              fvg_below = has_bullish_fvg_below(cs, pr)
-              if not fvg_below: return None
-              fl_val, fh_val = fvg_below
-
+              # Сначала проверяем тест 4H Bearish OB
+              ob_match = None
               for i in range(len(cs) - 7, max(0, len(cs) - 45), -1):
                   op, cl = float(cs[i]["open"]), float(cs[i]["close"])
                   ob_l, ob_h = float(cs[i]["low"]), float(cs[i]["high"])
@@ -84,8 +82,25 @@ jobs:
                   pb = max(0.0, ((ob_h - pr) / ob_h) * 100)
                   if pb > 4.0 or pr < ob_l * 0.985: continue
                   st = f"тест OB + свип <b>+{round(sw,1)}%</b>" if sw > 0 else "внутри зоны OB"
-                  return {"s": sym.replace("-",""), "st": st, "pb": round(pb,1), "obl": fmt(ob_l), "obh": fmt(ob_h), "fl": fl_val, "fh": fh_val, "pr": fmt(pr)}
-              return None
+                  ob_match = (st, round(pb, 1), fmt(ob_l), fmt(ob_h))
+                  break
+
+              if not ob_match: return None
+
+              # Ищем свежий FVG сначала на 4H (5 свечей), если нет — на 1H (8 свечей)
+              fvg_tf = "4H"
+              fvg_below = has_bullish_fvg_below(cs, pr, lookback=5)
+              if not fvg_below:
+                  res_1h = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "1h", "limit": 20})
+                  if res_1h and len(res_1h) >= 12:
+                      cs_1h = sorted(res_1h, key=lambda x: int(x["time"]))
+                      fvg_below = has_bullish_fvg_below(cs_1h, pr, lookback=8)
+                      fvg_tf = "1H"
+
+              if not fvg_below: return None
+              fl_val, fh_val = fvg_below
+              st, pb_val, obl_s, obh_s = ob_match
+              return {"s": sym.replace("-",""), "st": st, "pb": pb_val, "obl": obl_s, "obh": obh_s, "fl": fl_val, "fh": fh_val, "ftf": fvg_tf, "pr": fmt(pr)}
 
           def tg(txt):
               u = "https://" + "api" + ".telegram" + f".org/bot{BOT_TOKEN}/sendMessage"
@@ -111,7 +126,7 @@ jobs:
               found.sort(key=lambda x: x["pb"])
               lns = [f"🧱 <b>4H Bearish OB + нижний FVG (Даунтренд)</b> (проверено {len(syms)} пар):\n"]
               for it in found[:30]:
-                  lns.append(f"• <b>{it['s']}</b> [4H] — {it['st']}, откат <b>{it['pb']}%</b>\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | FVG цель: <code>{it['fl']}</code>–<code>{it['fh']}</code> (цена: {it['pr']})")
+                  lns.append(f"• <b>{it['s']}</b> [4H] — {it['st']}, откат <b>{it['pb']}%</b>\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | FVG цель [{it['ftf']}]: <code>{it['fl']}</code>–<code>{it['fh']}</code> (цена: {it['pr']})")
               tg("\n".join(lns))
 
           main()
