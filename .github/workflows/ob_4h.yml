@@ -1,14 +1,14 @@
-name: BingX Smart OB + FVG (1H/4H + M15)
+name: BingX 4H OB + FVG Magnet
 on:
   schedule:
-    - cron: '1,16,31,46 7-18 * * *'
+    - cron: '15 7-17 * * *'
   workflow_dispatch:
 jobs:
   scan_ob:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Run BingX Smart OB Scanner
+      - name: Run BingX 4H OB Scanner
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
@@ -22,78 +22,74 @@ jobs:
           fmt = lambda v: f"{v:.8g}"
 
           def gbx(p, pr=None, r=3):
-              url = f"{BINGX}{p}" + (f"?{urllib.parse.urlencode(pr)}" if pr else "")
+              q = f"?{urllib.parse.urlencode(pr)}" if pr else ""
+              url = f"{BINGX}{p}{q}"
               for i in range(r):
                   try:
                       req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
                       with urllib.request.urlopen(req, timeout=10) as resp:
                           d = json.loads(resp.read().decode())
-                          if d and d.get("code") == 0: return d["data"]
-                  except Exception: time.sleep(0.4 + i * 0.5)
+                          if d and d.get("code") == 0:
+                              return d["data"]
+                  except Exception:
+                      time.sleep(0.4 + i * 0.5)
               return None
 
           def has_bullish_fvg_below(cs, pr):
               closed = cs[:-1]
               for j in range(len(closed) - 3, max(0, len(closed) - 8), -1):
                   c1h, c3l = float(closed[j]["high"]), float(closed[j+2]["low"])
-                  if c3l > c1h and ((c3l - c1h) / c1h) * 100 >= 0.8:
+                  if c3l > c1h and ((c3l - c1h) / c1h) * 100 >= 0.3:
                       after = closed[j+3:] + [cs[-1]]
-                      if min(float(c["low"]) for c in after) > c1h + (c3l - c1h) * 0.6 and pr > c3l * 0.995:
-                          return c1h, c3l
+                      if min(float(c["low"]) for c in after) > c1h + (c3l - c1h) * 0.5:
+                          if pr > c3l * 0.995:
+                              return fmt(c1h), fmt(c3l)
               return None
 
-          def check_m15_choch(sym, ob_l, ob_h):
-              res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "15m", "limit": 24})
-              if not res or len(res) < 16: return None
-              closed = sorted(res, key=lambda x: int(x["time"]))[:-1]
-              if len(closed) < 14: return None
-              peak_idx = max(range(len(closed) - 14, len(closed)), key=lambda k: float(closed[k]["high"]))
-              recent_high = float(closed[peak_idx]["high"])
-              if recent_high < ob_l or peak_idx >= len(closed) - 1: return None
-              swing_lows = [float(closed[k]["low"]) for k in range(max(0, peak_idx - 5), peak_idx + 1)]
-              if not swing_lows: return None
-              structure_low = min(swing_lows)
-              for c in closed[max(peak_idx + 1, len(closed) - 3):]:
-                  if float(c["close"]) < float(c["open"]) and float(c["close"]) < structure_low:
-                      return recent_high
-              return None
-
-          def scan_tf(sym, tf):
-              res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": tf, "limit": 120})
-              if not res or len(res) < 25: return None
+          def check_ob(sym):
+              res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "4h", "limit": 150})
+              if not res or len(res) < 50: return None
               cs = sorted(res, key=lambda x: int(x["time"]))
               pr, hi = float(cs[-1]["close"]), float(cs[-1]["high"])
               if pr <= 0: return None
-              b24 = 6 if tf == "4h" else 24
-              if len(cs) > b24 and float(cs[-b24 - 1]["close"]) > 0 and ((pr - float(cs[-b24 - 1]["close"])) / float(cs[-b24 - 1]["close"])) * 100 > 22.0: return None
-              if any(((float(c["high"]) - float(c["low"])) / float(c["low"])) * 100 > 18.0 for c in cs[-12:] if float(c["low"]) > 0): return None
+              if any(((float(c["high"]) - float(c["low"])) / float(c["low"])) * 100 > 25.0 for c in cs[-15:] if float(c["low"]) > 0): return None
+
+              # Фильтр нисходящего тренда: цена ниже SMA 100 и старые хаи выше новых
+              sma_len = min(100, len(cs))
+              sma = sum(float(c["close"]) for c in cs[-sma_len:]) / sma_len
+              mid = len(cs) // 2
+              if pr >= sma or max(float(c["high"]) for c in cs[:mid]) <= max(float(c["high"]) for c in cs[mid:]): return None
+
+              # Защита от входа у самого дна (отскок минимум +8%, позиция 8%-65% от диапазона)
               hlow, hhigh = min(float(c["low"]) for c in cs), max(float(c["high"]) for c in cs)
               pos = (pr - hlow) / (hhigh - hlow) if hhigh > hlow else 0
-              if pos < 0.10 or pos > 0.70 or ((pr - hlow) / pr) * 100 < 6.0: return None
-              fvg = has_bullish_fvg_below(cs, pr)
-              if not fvg: return None
-              fl_val, fh_val = fvg
-              for i in range(len(cs) - 5, max(0, len(cs) - 45), -1):
-                  op, cl, ob_l, ob_h = float(cs[i]["open"]), float(cs[i]["close"]), float(cs[i]["low"]), float(cs[i]["high"])
+              if pos < 0.08 or pos > 0.65: return None
+              if ((pr - hlow) / pr) * 100 < 8.0: return None
+
+              fvg_below = has_bullish_fvg_below(cs, pr)
+              if not fvg_below: return None
+              fl_val, fh_val = fvg_below
+
+              for i in range(len(cs) - 7, max(0, len(cs) - 45), -1):
+                  op, cl = float(cs[i]["open"]), float(cs[i]["close"])
+                  ob_l, ob_h = float(cs[i]["low"]), float(cs[i]["high"])
                   if cl <= op or ob_h <= ob_l: continue
-                  left = cs[max(0, i - 25):i]
-                  if left and ob_h < max(float(c["high"]) for c in left) <= ob_h * 1.045: continue
-                  after = cs[i+1:-1]
-                  if len(after) < 4 or ((ob_h - min(float(c["low"]) for c in after)) / ob_h) * 100 < (4.0 if tf == "4h" else 2.5): continue
+                  after = cs[i+1:-2]
+                  if len(after) < 4: continue
+                  low_after = min(float(c["low"]) for c in after)
+                  if ((ob_h - low_after) / ob_h) * 100 < 4.5: continue
                   min_idx = min(range(len(after)), key=lambda k: float(after[k]["low"]))
-                  if min_idx < 1 or max(float(c["high"]) for c in after[min_idx:]) >= ob_l: continue
+                  if min_idx < 1: continue
+                  between = after[min_idx:]
+                  if max(float(c["high"]) for c in between) >= ob_l: continue
                   recent_hi = max(hi, float(cs[-2]["high"]))
                   if recent_hi < ob_l: continue
                   sw = ((recent_hi - ob_h) / ob_h) * 100
+                  if sw > 2.5: continue
                   pb = max(0.0, ((ob_h - pr) / ob_h) * 100)
-                  if sw > 2.0 or pb > 3.5 or pr < ob_l * 0.985: continue
-                  m15_hi = check_m15_choch(sym, ob_l, ob_h)
-                  if not m15_hi: continue
-                  sl_val = m15_hi * 1.003
-                  risk, reward = sl_val - pr, pr - fh_val
-                  if risk <= 0 or reward <= 0 or (reward / risk) < 1.5: continue
-                  st = f"свип <b>+{round(sw, 1)}%</b> + слом М15" if sw > 0 else "тест OB + слом М15"
-                  return {"s": sym.replace("-", ""), "tf": tf.upper(), "st": st, "rr": round(reward / risk, 1), "obl": fmt(ob_l), "obh": fmt(ob_h), "fl": fmt(fl_val), "fh": fmt(fh_val), "pr": fmt(pr), "sl": fmt(sl_val)}
+                  if pb > 4.0 or pr < ob_l * 0.985: continue
+                  st = f"тест OB + свип <b>+{round(sw,1)}%</b>" if sw > 0 else "внутри зоны OB"
+                  return {"s": sym.replace("-",""), "st": st, "pb": round(pb,1), "obl": fmt(ob_l), "obh": fmt(ob_h), "fl": fl_val, "fh": fh_val, "pr": fmt(pr)}
               return None
 
           def tg(txt):
@@ -104,23 +100,23 @@ jobs:
                   else: cur += ("\n" if cur else "") + ln
               if cur: ch.append(cur)
               for c in ch:
-                  for pm in ({"parse_mode": "HTML"}, {}):
-                      try:
-                          urllib.request.urlopen(urllib.request.Request(u, data=json.dumps({"chat_id": CHAT_ID, "text": c, **pm}).encode(), headers={"Content-Type": "application/json"}), timeout=10)
-                          break
-                      except Exception: pass
-                  time.sleep(0.4)
+                  try: urllib.request.urlopen(urllib.request.Request(u, data=json.dumps({"chat_id": CHAT_ID, "text": c, "parse_mode": "HTML"}).encode(), headers={"Content-Type": "application/json"}), timeout=10)
+                  except Exception: urllib.request.urlopen(urllib.request.Request(u, data=json.dumps({"chat_id": CHAT_ID, "text": c}).encode(), headers={"Content-Type": "application/json"}), timeout=10)
+                  time.sleep(0.5)
 
           def main():
               raw = gbx("/openApi/swap/v2/quote/contracts")
               syms = [i["symbol"] for i in raw if i.get("currency") == "USDT" and i.get("status") == 1 and not i["symbol"].startswith("NCSK")] if raw else []
-              if not syms: return print("No symbols fetched")
-              with ThreadPoolExecutor(max_workers=6) as ex:
-                  found = [r for r in ex.map(lambda s: scan_tf(s, "4h") or scan_tf(s, "1h"), syms) if r]
-              print(f"Scanned {len(syms)} pairs, found {len(found)}")
-              if not found: return
-              found.sort(key=lambda x: (0 if x["tf"] == "4H" else 1, -x["rr"]))
-              lns = [f"🎯 <b>Smart OB + FVG + M15 CHoCH</b> ({len(found)} из {len(syms)}):\n"] + [f"• <b>{it['s']}</b> [{it['tf']}] — {it['st']} | <b>R:R 1:{it['rr']}</b>\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | SL: <code>{it['sl']}</code>\n  FVG цель: <code>{it['fl']}</code>–<code>{it['fh']}</code> (цена: {it['pr']})" for it in found[:25]]
+              if not syms: return tg("Не удалось получить список фьючерсов BingX.")
+              found = []
+              with ThreadPoolExecutor(max_workers=4) as ex:
+                  for r in ex.map(check_ob, syms):
+                      if r: found.append(r)
+              if not found: return tg(f"✅ Проверено {len(syms)} пар [4H]. Сетапов по нисходящему тренду сейчас нет.")
+              found.sort(key=lambda x: x["pb"])
+              lns = [f"🧱 <b>4H Bearish OB + нижний FVG (Даунтренд)</b> (проверено {len(syms)} пар):\n"]
+              for it in found[:30]:
+                  lns.append(f"• <b>{it['s']}</b> [4H] — {it['st']}, откат <b>{it['pb']}%</b>\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | FVG цель: <code>{it['fl']}</code>–<code>{it['fh']}</code> (цена: {it['pr']})")
               tg("\n".join(lns))
 
           main()
