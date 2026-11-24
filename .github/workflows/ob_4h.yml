@@ -52,7 +52,7 @@ jobs:
               if recent_high < ob_l or peak_idx >= len(closed) - 1: return None
               swing_lows = [float(closed[k]["low"]) for k in range(max(0, peak_idx - 5), peak_idx + 1)]
               structure_low = min(swing_lows) if swing_lows else 0
-              return (recent_high, structure_low) if swing_lows and float(closed[-1]["close"]) < structure_low else None
+              return recent_high if swing_lows and float(closed[-1]["close"]) < structure_low else None
 
           def scan_tf(sym, tf):
               res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": tf, "limit": 120})
@@ -83,9 +83,9 @@ jobs:
                   sw = ((recent_hi - ob_h) / ob_h) * 100
                   pb = max(0.0, ((ob_h - pr) / ob_h) * 100)
                   if sw > 2.0 or pb > 3.5 or pr < ob_l * 0.985: continue
-                  m15 = check_m15_choch(sym, ob_l, ob_h)
-                  if not m15: continue
-                  sl_val = m15[0] * 1.003
+                  m15_hi = check_m15_choch(sym, ob_l, ob_h)
+                  if not m15_hi: continue
+                  sl_val = m15_hi * 1.003
                   risk, reward = sl_val - pr, pr - fh_val
                   if risk <= 0 or reward <= 0 or (reward / risk) < 1.5: continue
                   st = f"свип <b>+{round(sw, 1)}%</b> + слом М15" if sw > 0 else "тест OB + слом М15"
