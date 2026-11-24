@@ -1,0 +1,21 @@
+name: Deploy Cloudflare Relay
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          cat << 'EOF' > index.js
+          export default {
+            async fetch(request) {
+              const u = new URL(request.url).searchParams.get("url");
+              if (!u) return new Response("No url", { status: 400 });
+              return fetch(u, { headers: { "User-Agent": "Mozilla/5.0" } });
+            }
+          };
+          EOF
+          npx wrangler deploy index.js --name long-star-65e8 --compatibility-date 2024-11-01
