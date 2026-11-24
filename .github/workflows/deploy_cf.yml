@@ -7,7 +7,7 @@ jobs:
     steps:
       - name: Deploy Worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: cfut_76lvgRnb6UPN37gJah2BJ7rW3oE6q0wn1opMVaM8ebd5f1f1
         run: |
           cat << 'EOF' > index.js
           export default {
