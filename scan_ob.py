@@ -15,12 +15,14 @@ def fj(u,r=2):
     return None
 
 def cf(u):
-    d=fj(f"{RELAY}?url={urllib.parse.quote(u,safe='')}",2) if RELAY else None
-    return d if d else fj(u,1)
+    d=fj(f"{RELAY}?url={urllib.parse.quote(u,safe='')}")
+    return d if d else fj(u,2)
 
 def gbx(p,pr=None,r=3):
-    d=fj(f"{BX}{p}"+(f"?{urllib.parse.urlencode(pr)}" if pr else ""),r)
+    u=f"{BX}{p}"+(f"?{urllib.parse.urlencode(pr)}" if pr else "")
+    d=cf(u)
     return d["data"] if d and d.get("code")==0 else None
+
 
 def asks_ex(ex,sym,cl):
     if ex=="Binance":
