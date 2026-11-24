@@ -1,14 +1,15 @@
-name: BingX 4H OB + FVG Magnet
+name: BingX Smart OB + FVG (1H/4H + M15)
 on:
   schedule:
-    - cron: '15 */2 * * *'
+    - cron: '1,16,31,46 7-18 * * *'
   workflow_dispatch:
+
 jobs:
   scan_ob:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Run BingX 4H OB Scanner
+      - name: Run BingX Smart OB Scanner
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
@@ -17,8 +18,9 @@ jobs:
           import os, time, json, urllib.request, urllib.parse
           from concurrent.futures import ThreadPoolExecutor
 
-          BOT_TOKEN, CHAT_ID = os.environ["BOT_TOKEN"].strip(), os.environ["CHAT_ID"].strip()
-          BINGX = "https://" + "open-api" + ".bingx" + ".com"
+          BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
+          CHAT_ID = os.environ["CHAT_ID"].strip()
+          BINGX = "https://bingx.com"
 
           def gbx(p, pr=None, r=3):
               q = f"?{urllib.parse.urlencode(pr)}" if pr else ""
@@ -31,81 +33,189 @@ jobs:
                           if d and d.get("code") == 0:
                               return d["data"]
                   except Exception:
-                      time.sleep(0.4 + i * 0.5)
+                      time.sleep(0.3 + i * 0.4)
               return None
 
           def has_bullish_fvg_below(cs, pr):
               for j in range(len(cs) - 3, max(0, len(cs) - 8), -1):
                   c1h, c3l = float(cs[j]["high"]), float(cs[j+2]["low"])
-                  if c3l > c1h and ((c3l - c1h) / c1h) * 100 >= 1.0:
+                  if c3l > c1h and ((c3l - c1h) / c1h) * 100 >= 0.8:
                       after = cs[j+3:]
-                      if not after or min(float(c["low"]) for c in after) > c1h + (c3l - c1h) * 0.5:
+                      if not after or min(float(c["low"]) for c in after) > c1h + (c3l - c1h) * 0.6:
                           if pr > c3l * 0.995:
                               return round(c1h, 6), round(c3l, 6)
               return None
 
-          def check_ob(sym):
-              res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "4h", "limit": 150})
-              if not res or len(res) < 20: return None
+          def check_m15_choch(sym, ob_l, ob_h):
+              res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "15m", "limit": 24})
+              if not res or len(res) < 12:
+                  return None
               cs = sorted(res, key=lambda x: int(x["time"]))
-              pr, hi = float(cs[-1]["close"]), float(cs[-1]["high"])
-              if pr <= 0: return None
-              if any(((float(c["high"]) - float(c["low"])) / float(c["low"])) * 100 > 25.0 for c in cs[-15:] if float(c["low"]) > 0): return None
-              hlow, hhigh = min(float(c["low"]) for c in cs), max(float(c["high"]) for c in cs)
-              pos = (pr - hlow) / (hhigh - hlow) if hhigh > hlow else 0
-              if pos < 0.10 or pos > 0.65: return None
-              if ((pr - hlow) / pr) * 100 < 8.0: return None
+              closed = cs[:-1]
+              if len(closed) < 8:
+                  return None
 
-              fvg_below = has_bullish_fvg_below(cs, pr)
-              if not fvg_below: return None
-              fl_val, fh_val = fvg_below
+              recent_high = max(float(c["high"]) for c in closed[-12:])
+              if recent_high < ob_l:
+                  return None
 
-              for i in range(len(cs) - 6, max(0, len(cs) - 45), -1):
-                  op, cl = float(cs[i]["open"]), float(cs[i]["close"])
-                  ob_l, ob_h = float(cs[i]["low"]), float(cs[i]["high"])
-                  if cl <= op or ob_h <= ob_l: continue
-                  after = cs[i+1:-1]
-                  if len(after) < 4: continue
-                  low_after = min(float(c["low"]) for c in after)
-                  if ((ob_h - low_after) / ob_h) * 100 < 4.5: continue
-                  min_idx = min(range(len(after)), key=lambda k: float(after[k]["low"]))
-                  if min_idx < 1: continue
-                  between = after[min_idx:]
-                  if max(float(c["high"]) for c in between) >= ob_l: continue
-                  if hi < ob_l: continue
-                  sw = ((hi - ob_h) / ob_h) * 100
-                  if sw > 2.5: continue
-                  pb = max(0.0, ((ob_h - pr) / ob_h) * 100)
-                  if pb > 4.0 or pr < ob_l * 0.985: continue
-                  st = f"тест OB + свип <b>+{round(sw,1)}%</b>" if sw > 0 else "внутри зоны OB"
-                  return {"s": sym.replace("-",""), "st": st, "pb": round(pb,1), "obl": ob_l, "obh": ob_h, "fl": fl_val, "fh": fh_val, "pr": pr}
+              last = closed[-1]
+              l_op, l_cl = float(last["open"]), float(last["close"])
+              if l_cl >= l_op:
+                  return None
+
+              peak_idx = max(range(len(closed) - 10, len(closed)), key=lambda k: float(closed[k]["high"]))
+              if peak_idx >= len(closed) - 1:
+                  return None
+
+              swing_lows = [float(closed[k]["low"]) for k in range(max(0, peak_idx - 4), len(closed) - 1)]
+              if not swing_lows:
+                  return None
+              structure_low = min(swing_lows)
+
+              if l_cl < structure_low:
+                  return round(recent_high, 6), round(structure_low, 6)
               return None
 
+          def scan_tf(sym, tf):
+              res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": tf, "limit": 120})
+              if not res or len(res) < 25:
+                  return None
+              cs = sorted(res, key=lambda x: int(x["time"]))
+              pr, hi = float(cs[-1]["close"]), float(cs[-1]["high"])
+              if pr <= 0:
+                  return None
+
+              bars_24h = 6 if tf == "4h" else 24
+              if len(cs) > bars_24h:
+                  pr_24h_ago = float(cs[-bars_24h - 1]["close"])
+                  if pr_24h_ago > 0 and ((pr - pr_24h_ago) / pr_24h_ago) * 100 > 22.0:
+                      return None
+
+              if any(((float(c["high"]) - float(c["low"])) / float(c["low"])) * 100 > 18.0 for c in cs[-12:] if float(c["low"]) > 0):
+                  return None
+
+              hlow, hhigh = min(float(c["low"]) for c in cs), max(float(c["high"]) for c in cs)
+              pos = (pr - hlow) / (hhigh - hlow) if hhigh > hlow else 0
+              if pos < 0.10 or pos > 0.70:
+                  return None
+              if ((pr - hlow) / pr) * 100 < 6.0:
+                  return None
+
+              fvg_below = has_bullish_fvg_below(cs, pr)
+              if not fvg_below:
+                  return None
+              fl_val, fh_val = fvg_below
+
+              for i in range(len(cs) - 5, max(0, len(cs) - 45), -1):
+                  op, cl = float(cs[i]["open"]), float(cs[i]["close"])
+                  ob_l, ob_h = float(cs[i]["low"]), float(cs[i]["high"])
+                  if cl <= op or ob_h <= ob_l:
+                      continue
+
+                  left_candles = cs[max(0, i - 25):i]
+                  if left_candles:
+                      left_max = max(float(c["high"]) for c in left_candles)
+                      if ob_h < left_max <= ob_h * 1.045:
+                          continue
+
+                  after = cs[i+1:-1]
+                  if len(after) < 4:
+                      continue
+                  low_after = min(float(c["low"]) for c in after)
+                  min_drop = 4.0 if tf == "4h" else 2.5
+                  if ((ob_h - low_after) / ob_h) * 100 < min_drop:
+                      continue
+
+                  min_idx = min(range(len(after)), key=lambda k: float(after[k]["low"]))
+                  if min_idx < 1:
+                      continue
+                  between = after[min_idx:]
+                  if max(float(c["high"]) for c in between) >= ob_l:
+                      continue
+
+                  recent_hi = max(hi, float(cs[-2]["high"]))
+                  if recent_hi < ob_l:
+                      continue
+                  sw = ((recent_hi - ob_h) / ob_h) * 100
+                  if sw > 2.0:
+                      continue
+
+                  pb = max(0.0, ((ob_h - pr) / ob_h) * 100)
+                  if pb > 3.5 or pr < ob_l * 0.985:
+                      continue
+
+                  m15_confirm = check_m15_choch(sym, ob_l, ob_h)
+                  if not m15_confirm:
+                      continue
+
+                  m15_hi, m15_choch = m15_confirm
+                  sl_price = round(m15_hi * 1.003, 6)
+                  st = f"свип +{round(sw, 1)}% + слом М15" if sw > 0 else "тест OB + слом М15"
+                  return {
+                      "s": sym.replace("-", ""),
+                      "tf": tf.upper(),
+                      "st": st,
+                      "obl": ob_l,
+                      "obh": ob_h,
+                      "fl": fl_val,
+                      "fh": fh_val,
+                      "pr": pr,
+                      "sl": sl_price
+                  }
+              return None
+
+          def check_symbol(sym):
+              res_4h = scan_tf(sym, "4h")
+              if res_4h:
+                  return res_4h
+              return scan_tf(sym, "1h")
+
           def tg(txt):
-              u = "https://" + "api" + ".telegram" + f".org/bot{BOT_TOKEN}/sendMessage"
+              u = f"https://telegram.org{BOT_TOKEN}/sendMessage"
               ch, cur = [], ""
               for ln in txt.split("\n"):
-                  if len(cur) + len(ln) + 1 > 3800: ch.append(cur); cur = ln
-                  else: cur += ("\n" if cur else "") + ln
-              if cur: ch.append(cur)
+                  if len(cur) + len(ln) + 1 > 3800:
+                      ch.append(cur)
+                      cur = ln
+                  else:
+                      cur += ("\n" if cur else "") + ln
+              if cur:
+                  ch.append(cur)
               for c in ch:
-                  try: urllib.request.urlopen(urllib.request.Request(u, data=json.dumps({"chat_id": CHAT_ID, "text": c, "parse_mode": "HTML"}).encode(), headers={"Content-Type": "application/json"}), timeout=10)
-                  except Exception: urllib.request.urlopen(urllib.request.Request(u, data=json.dumps({"chat_id": CHAT_ID, "text": c}).encode(), headers={"Content-Type": "application/json"}), timeout=10)
-                  time.sleep(0.5)
+                  try:
+                      req = urllib.request.Request(
+                          u,
+                          data=json.dumps({"chat_id": CHAT_ID, "text": c}).encode(),
+                          headers={"Content-Type": "application/json"}
+                      )
+                      urllib.request.urlopen(req, timeout=10)
+                  except Exception:
+                      pass
+                  time.sleep(0.4)
 
           def main():
               raw = gbx("/openApi/swap/v2/quote/contracts")
               syms = [i["symbol"] for i in raw if i.get("currency") == "USDT" and i.get("status") == 1 and not i["symbol"].startswith("NCSK")] if raw else []
-              if not syms: return tg("Не удалось получить список фьючерсов BingX.")
+              if not syms:
+                  return
               found = []
-              with ThreadPoolExecutor(max_workers=4) as ex:
-                  for r in ex.map(check_ob, syms):
-                      if r: found.append(r)
-              if not found: return tg(f"✅ Проверено {len(syms)} пар [4H]. Касаний Bearish OB с нижним FVG-магнитом сейчас нет.")
-              found.sort(key=lambda x: x["pb"])
-              lns = [f"🧱 <b>4H Bearish OB + нижний FVG-магнит на BingX</b> (проверено {len(syms)} пар):\n"]
-              for it in found[:30]:
-                  lns.append(f"• <b>{it['s']}</b> [4H] — {it['st']}, откат <b>{it['pb']}%</b>\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | FVG цель: <code>{it['fl']}</code>–<code>{it['fh']}</code> (цена: {it['pr']})")
+              with ThreadPoolExecutor(max_workers=8) as ex:
+                  for r in ex.map(check_symbol, syms):
+                      if r:
+                          found.append(r)
+
+              if not found:
+                  return
+
+              lns = ["🎯 Подтвержденный SHORT-сетап (OB + FVG + слом М15)\n"]
+              for it in found[:15]:
+                  lns.append(
+                      f"• {it['s']} [{it['tf']}] — {it['st']}\n"
+                      f"  Вход: {it['pr']} | Стоп: {it['sl']}\n"
+                      f"  Тейк (FVG): {it['fh']} – {it['fl']}\n"
+                      f"  Зона OB: {it['obl']}–{it['obh']}"
+                  )
               tg("\n".join(lns))
 
           main()
