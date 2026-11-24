@@ -1,0 +1,113 @@
+name: BingX 4H OB + FVG Magnet
+on:
+  schedule:
+    - cron: '15 */2 * * *'
+  workflow_dispatch:
+jobs:
+  scan_ob:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run BingX 4H OB Scanner
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          cat << 'EOF' > scan_ob.py
+          import os, time, json, urllib.request, urllib.parse
+          from concurrent.futures import ThreadPoolExecutor
+
+          BOT_TOKEN, CHAT_ID = os.environ["BOT_TOKEN"].strip(), os.environ["CHAT_ID"].strip()
+          BINGX = "https://" + "open-api" + ".bingx" + ".com"
+
+          def gbx(p, pr=None, r=3):
+              q = f"?{urllib.parse.urlencode(pr)}" if pr else ""
+              url = f"{BINGX}{p}{q}"
+              for i in range(r):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                      with urllib.request.urlopen(req, timeout=10) as resp:
+                          d = json.loads(resp.read().decode())
+                          if d and d.get("code") == 0:
+                              return d["data"]
+                  except Exception:
+                      time.sleep(0.4 + i * 0.5)
+              return None
+
+          def has_bullish_fvg_below(cs, pr):
+              for j in range(len(cs) - 3, max(0, len(cs) - 8), -1):
+                  c1h, c3l = float(cs[j]["high"]), float(cs[j+2]["low"])
+                  if c3l > c1h and ((c3l - c1h) / c1h) * 100 >= 1.0:
+                      after = cs[j+3:]
+                      if not after or min(float(c["low"]) for c in after) > c1h + (c3l - c1h) * 0.5:
+                          if pr > c3l * 0.995:
+                              return round(c1h, 6), round(c3l, 6)
+              return None
+
+          def check_ob(sym):
+              res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "4h", "limit": 150})
+              if not res or len(res) < 20: return None
+              cs = sorted(res, key=lambda x: int(x["time"]))
+              pr, hi = float(cs[-1]["close"]), float(cs[-1]["high"])
+              if pr <= 0: return None
+              if any(((float(c["high"]) - float(c["low"])) / float(c["low"])) * 100 > 25.0 for c in cs[-15:] if float(c["low"]) > 0): return None
+              hlow, hhigh = min(float(c["low"]) for c in cs), max(float(c["high"]) for c in cs)
+              pos = (pr - hlow) / (hhigh - hlow) if hhigh > hlow else 0
+              if pos < 0.10 or pos > 0.65: return None
+              if ((pr - hlow) / pr) * 100 < 8.0: return None
+
+              fvg_below = has_bullish_fvg_below(cs, pr)
+              if not fvg_below: return None
+              fl_val, fh_val = fvg_below
+
+              for i in range(len(cs) - 6, max(0, len(cs) - 45), -1):
+                  op, cl = float(cs[i]["open"]), float(cs[i]["close"])
+                  ob_l, ob_h = float(cs[i]["low"]), float(cs[i]["high"])
+                  if cl <= op or ob_h <= ob_l: continue
+                  after = cs[i+1:-1]
+                  if len(after) < 4: continue
+                  low_after = min(float(c["low"]) for c in after)
+                  if ((ob_h - low_after) / ob_h) * 100 < 4.5: continue
+                  min_idx = min(range(len(after)), key=lambda k: float(after[k]["low"]))
+                  if min_idx < 1: continue
+                  between = after[min_idx:]
+                  if max(float(c["high"]) for c in between) >= ob_l: continue
+                  if hi < ob_l: continue
+                  sw = ((hi - ob_h) / ob_h) * 100
+                  if sw > 2.5: continue
+                  pb = max(0.0, ((ob_h - pr) / ob_h) * 100)
+                  if pb > 4.0 or pr < ob_l * 0.985: continue
+                  st = f"тест OB + свип <b>+{round(sw,1)}%</b>" if sw > 0 else "внутри зоны OB"
+                  return {"s": sym.replace("-",""), "st": st, "pb": round(pb,1), "obl": ob_l, "obh": ob_h, "fl": fl_val, "fh": fh_val, "pr": pr}
+              return None
+
+          def tg(txt):
+              u = "https://" + "api" + ".telegram" + f".org/bot{BOT_TOKEN}/sendMessage"
+              ch, cur = [], ""
+              for ln in txt.split("\n"):
+                  if len(cur) + len(ln) + 1 > 3800: ch.append(cur); cur = ln
+                  else: cur += ("\n" if cur else "") + ln
+              if cur: ch.append(cur)
+              for c in ch:
+                  try: urllib.request.urlopen(urllib.request.Request(u, data=json.dumps({"chat_id": CHAT_ID, "text": c, "parse_mode": "HTML"}).encode(), headers={"Content-Type": "application/json"}), timeout=10)
+                  except Exception: urllib.request.urlopen(urllib.request.Request(u, data=json.dumps({"chat_id": CHAT_ID, "text": c}).encode(), headers={"Content-Type": "application/json"}), timeout=10)
+                  time.sleep(0.5)
+
+          def main():
+              raw = gbx("/openApi/swap/v2/quote/contracts")
+              syms = [i["symbol"] for i in raw if i.get("currency") == "USDT" and i.get("status") == 1 and not i["symbol"].startswith("NCSK")] if raw else []
+              if not syms: return tg("Не удалось получить список фьючерсов BingX.")
+              found = []
+              with ThreadPoolExecutor(max_workers=4) as ex:
+                  for r in ex.map(check_ob, syms):
+                      if r: found.append(r)
+              if not found: return tg(f"✅ Проверено {len(syms)} пар [4H]. Касаний Bearish OB с нижним FVG-магнитом сейчас нет.")
+              found.sort(key=lambda x: x["pb"])
+              lns = [f"🧱 <b>4H Bearish OB + нижний FVG-магнит на BingX</b> (проверено {len(syms)} пар):\n"]
+              for it in found[:30]:
+                  lns.append(f"• <b>{it['s']}</b> [4H] — {it['st']}, откат <b>{it['pb']}%</b>\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | FVG цель: <code>{it['fl']}</code>–<code>{it['fh']}</code> (цена: {it['pr']})")
+              tg("\n".join(lns))
+
+          main()
+          EOF
+          python3 scan_ob.py
