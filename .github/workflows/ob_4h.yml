@@ -44,15 +44,19 @@ jobs:
 
           def check_m15_choch(sym, ob_l, ob_h):
               res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "15m", "limit": 24})
-              if not res or len(res) < 14: return None
+              if not res or len(res) < 16: return None
               closed = sorted(res, key=lambda x: int(x["time"]))[:-1]
-              if len(closed) < 12 or float(closed[-1]["close"]) >= float(closed[-1]["open"]): return None
-              peak_idx = max(range(len(closed) - 12, len(closed)), key=lambda k: float(closed[k]["high"]))
+              if len(closed) < 14: return None
+              peak_idx = max(range(len(closed) - 14, len(closed)), key=lambda k: float(closed[k]["high"]))
               recent_high = float(closed[peak_idx]["high"])
               if recent_high < ob_l or peak_idx >= len(closed) - 1: return None
               swing_lows = [float(closed[k]["low"]) for k in range(max(0, peak_idx - 5), peak_idx + 1)]
-              structure_low = min(swing_lows) if swing_lows else 0
-              return recent_high if swing_lows and float(closed[-1]["close"]) < structure_low else None
+              if not swing_lows: return None
+              structure_low = min(swing_lows)
+              for c in closed[max(peak_idx + 1, len(closed) - 3):]:
+                  if float(c["close"]) < float(c["open"]) and float(c["close"]) < structure_low:
+                      return recent_high
+              return None
 
           def scan_tf(sym, tf):
               res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": tf, "limit": 120})
