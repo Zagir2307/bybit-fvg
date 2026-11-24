@@ -48,23 +48,18 @@ jobs:
 
           def check_ob(sym):
               res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "4h", "limit": 150})
-              if not res or len(res) < 50: return None
+              if not res or len(res) < 30: return None
               cs = sorted(res, key=lambda x: int(x["time"]))
               pr, hi = float(cs[-1]["close"]), float(cs[-1]["high"])
               if pr <= 0: return None
               if any(((float(c["high"]) - float(c["low"])) / float(c["low"])) * 100 > 25.0 for c in cs[-15:] if float(c["low"]) > 0): return None
 
-              # Фильтр нисходящего тренда: цена ниже SMA 100 и старые хаи выше новых
-              sma_len = min(100, len(cs))
-              sma = sum(float(c["close"]) for c in cs[-sma_len:]) / sma_len
-              mid = len(cs) // 2
-              if pr >= sma or max(float(c["high"]) for c in cs[:mid]) <= max(float(c["high"]) for c in cs[mid:]): return None
-
-              # Защита от входа у самого дна (отскок минимум +8%, позиция 8%-65% от диапазона)
+              # Фильтр тренда и коридора: цена ниже пика на 12%+, отскок от дна 8%+
               hlow, hhigh = min(float(c["low"]) for c in cs), max(float(c["high"]) for c in cs)
+              if ((hhigh - pr) / hhigh) * 100 < 12.0: return None
+              if ((pr - hlow) / pr) * 100 < 8.0: return None
               pos = (pr - hlow) / (hhigh - hlow) if hhigh > hlow else 0
               if pos < 0.08 or pos > 0.65: return None
-              if ((pr - hlow) / pr) * 100 < 8.0: return None
 
               fvg_below = has_bullish_fvg_below(cs, pr)
               if not fvg_below: return None
