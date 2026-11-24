@@ -14,12 +14,11 @@ jobs:
           CHAT_ID: ${{ secrets.CHAT_ID }}
         run: |
           cat << 'EOF' > scan.py
-          import os, math, time, json, urllib.request, urllib.parse
+          import os, time, json, urllib.request, urllib.parse
           from concurrent.futures import ThreadPoolExecutor
 
           BOT_TOKEN, CHAT_ID = os.environ["BOT_TOKEN"].strip(), os.environ["CHAT_ID"].strip()
           BINGX = "https://" + "open-api" + ".bingx" + ".com"
-          BTC = {}
 
           def fjson(url, r=3):
               for i in range(r):
@@ -36,37 +35,6 @@ jobs:
               d = fjson(f"{BINGX}{p}{q}", r)
               return d["data"] if (d and d.get("code") == 0) else None
 
-          def bret(pairs):
-              pairs.sort(key=lambda x: x[0])
-              return {pairs[i][0]: (pairs[i][1] - pairs[i-1][1]) / pairs[i-1][1] for i in range(1, len(pairs)) if pairs[i-1][1] > 0}
-
-          def lbtc(tf, lim):
-              res = gbx("/openApi/swap/v3/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": lim}, 3) or gbx("/openApi/swap/v2/quote/klines", {"symbol": "BTC-USDT", "interval": tf, "limit": lim}, 2)
-              if res and len(res) > 15:
-                  s = sorted(res, key=lambda x: int(x["time"]))[:-1]
-                  return bret([(int(c["time"]) // 3600000, float(c["close"])) for c in s])
-              btf = {"1h": "60", "1d": "D", "1w": "W"}[tf]
-              bd = fjson(f"https://bybit.com{btf}&limit={lim}", 2)
-              if bd and bd.get("retCode") == 0 and len(bd.get("result", {}).get("list", [])) > 15:
-                  return bret([(int(r[0]) // 3600000, float(r[4])) for r in bd["result"]["list"][1:]])
-              bn = fjson(f"https://binance.com{tf}&limit={lim}", 2)
-              if isinstance(bn, list) and len(bn) > 15:
-                  return bret([(int(r[0]) // 3600000, float(r[4])) for r in bn[:-1]])
-              return None
-
-          def corr(candles, tf, mpts, last):
-              bm = BTC.get(tf)
-              if not bm: return None
-              sc = sorted(candles, key=lambda x: int(x["time"]))[:-1]
-              cm = bret([(int(c["time"]) // 3600000, float(c["close"])) for c in sc])
-              k = sorted(set(cm) & set(bm))[-last:]
-              if len(k) < mpts: return None
-              x, y = [cm[t] for t in k], [bm[t] for t in k]
-              mx, my = sum(x)/len(x), sum(y)/len(y)
-              dx = math.sqrt(sum((a - mx)**2 for a in x))
-              dy = math.sqrt(sum((b - my)**2 for b in y))
-              return None if (dx == 0 or dy == 0) else sum((a - mx)*(b - my) for a, b in zip(x, y)) / (dx * dy)
-
           def check(sym, tf):
               res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": tf, "limit": 150})
               if not res or len(res) < 15: return None
@@ -76,8 +44,7 @@ jobs:
               hlow = min(float(c["low"]) for c in cs)
               rd = ((pr - hlow) / pr) * 100
               if rd < 15.0: return None
-              ctf = corr(cs, tf, 15, 30)
-              if ctf is None or abs(ctf) > 0.40: return None
+
               for i in range(len(cs) - 4, max(0, len(cs) - 20), -1):
                   c1l, c3h = float(cs[i]["low"]), float(cs[i+2]["high"])
                   if c1l > c3h:
@@ -94,12 +61,18 @@ jobs:
                       if sw > 5.0: continue
                       pb = max(0.0, ((c1l - pr) / c1l) * 100)
                       if pb > 7.0 or pr < c3h * 0.99: continue
-                      h1 = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "1h", "limit": 36})
-                      if not h1 or len(h1) < 15: continue
-                      c1h = corr(h1, "1h", 12, 24)
-                      if c1h is None or abs(c1h) > 0.40: continue
+
                       st = f"перекрыт 100% + сбор ликвидности <b>+{round(sw,1)}%</b>" if sw > 0 else f"заполнен <b>{round(fl,1)}%</b>"
-                      return {"s": sym.replace("-",""), "tf": tf.upper(), "st": st, "pb": round(pb,1), "rd": round(rd,1), "sc": max(abs(ctf), abs(c1h)), "zl": c3h, "zh": c1l, "pr": pr}
+                      return {
+                          "s": sym.replace("-",""),
+                          "tf": tf.upper(),
+                          "st": st,
+                          "pb": round(pb,1),
+                          "rd": round(rd,1),
+                          "zl": c3h,
+                          "zh": c1l,
+                          "pr": pr
+                      }
               return None
 
           def tg(txt):
@@ -115,19 +88,20 @@ jobs:
                   time.sleep(0.5)
 
           def main():
-              for tf, lim in [("1h", 36), ("1d", 60), ("1w", 60)]:
-                  r = lbtc(tf, lim)
-                  if r: BTC[tf] = r
-              if len(BTC) < 3: return tg("⚠️ Не удалось загрузить свечи BTC для проверки корреляции.")
               raw = gbx("/openApi/swap/v2/quote/contracts")
               syms = [i["symbol"] for i in raw if i.get("currency") == "USDT" and i.get("status") == 1 and i["symbol"] != "BTC-USDT" and not i["symbol"].startswith("NCSK")] if raw else []
-              if not syms: return tg("Не удалось получить список фьючерсов BingX.")
+              if not syms: return tg("⚠️ Не удалось получить список фьючерсов BingX.")
+
               found = []
-              with ThreadPoolExecutor(max_workers=4) as ex:
+              with ThreadPoolExecutor(max_workers=6) as ex:
                   for r in ex.map(lambda s: [h for h in (check(s, "1d"), check(s, "1w")) if h], syms): found.extend(r)
-              if not found: return tg(f"✅ Проверено {len(syms)} пар на BingX. Независимых от BTC Bearish FVG сейчас нет.")
-              found.sort(key=lambda x: x["sc"])
-              lns = [f"🎯 <b>Крупные Bearish FVG без корреляции с BTC (1D/1W + 1H) на BingX</b> (проверено {len(syms)} пар):\n"]
+
+              if not found:
+                  return tg(f"✅ Проверено {len(syms)} пар на BingX. Подходящих Bearish FVG (1D/1W) сейчас нет.")
+
+              # Сортируем по запасу хода до дна (самые перспективные для шорта — сверху)
+              found.sort(key=lambda x: x["rd"], reverse=True)
+              lns = [f"🎯 <b>Крупные Bearish FVG (1D/1W) на BingX</b> (проверено {len(syms)} пар):\n"]
               for it in found[:35]:
                   lns.append(f"• <b>{it['s']}</b> [{it['tf']}] — {it['st']}, откат от FVG <b>{it['pb']}%</b> (до дна -{it['rd']}%)\n  Зона FVG: <code>{it['zl']}</code> – <code>{it['zh']}</code> (цена: {it['pr']})")
               tg("\n".join(lns))
