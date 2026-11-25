@@ -1,183 +1,113 @@
 import os,time,json,urllib.request,urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-BOT_TOKEN,CHAT_ID=os.environ["BOT_TOKEN"].strip(),os.environ["CHAT_ID"].strip()
-RELAY=(os.environ.get("RELAY_URL","").strip() or "https://workers.dev").rstrip("/")
+BOT,CID=os.environ["BOT_TOKEN"].strip(),os.environ["CHAT_ID"].strip()
+REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
 BX,OKX,BG,GT="https://bingx.com","https://okx.com","https://bitget.com","https://gateio.ws"
 fmt=lambda v:f"{v:.8g}"
 
 def fj(u,r=2):
     for i in range(r):
         try:
-            with urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0"}),timeout=8) as resp:
-                return json.loads(resp.read().decode())
+            with urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0"}),timeout=8) as w:return json.loads(w.read().decode())
         except Exception:time.sleep(0.25+i*0.3)
-    return None
 
 def cf(u):
-    d=fj(f"{RELAY}?url={urllib.parse.quote(u,safe='')}")
+    d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}",2) if REL else None
     return d if d else fj(u,2)
 
-def gbx(p,pr=None,r=3):
-    u=f"{BX}{p}"+(f"?{urllib.parse.urlencode(pr)}" if pr else "")
-    d=cf(u)
+def gbx(p,pr=None):
+    d=cf(f"{BX}{p}"+(f"?{urllib.parse.urlencode(pr)}" if pr else ""))
     return d["data"] if d and d.get("code")==0 else None
 
-
 def asks_ex(ex,sym,cl):
-    if ex=="Binance":
-        d=cf(f"https://binance.com{cl}&limit=500")
-        if d and d.get("asks"):return [(float(p),float(p)*float(q)) for p,q in d["asks"] if float(p)>0 and float(q)>0]
-    elif ex=="Bybit":
-        d=cf(f"https://bybit.com{cl}&limit=200")
-        if d and d.get("retCode")==0 and d.get("result",{}).get("a"):return [(float(p),float(p)*float(q)) for p,q in d["result"]["a"] if float(p)>0 and float(q)>0]
-    elif ex=="OKX":
-        d=fj(f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400",1)
-        if d and d.get("code")=="0" and d.get("data"):return [(float(x[0]),float(x[0])*float(x[1])) for x in d["data"][0].get("asks",[]) if len(x)>=2 and float(x[0])>0 and float(x[1])>0]
-    elif ex=="Bitget":
-        d=fj(f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150",1)
-        if d and d.get("code")=="00000" and d.get("data",{}).get("asks"):return [(float(p),float(p)*float(q)) for p,q in d["data"]["asks"] if float(p)>0 and float(q)>0]
-    elif ex=="Gate":
-        gs=sym.replace("-","_")
-        c=fj(f"{GT}/api/v4/futures/usdt/contracts/{gs}",1)
-        m=float(c.get("quanto_multiplier",1)) if c and c.get("quanto_multiplier") else 1.0
-        d=fj(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100",1)
-        if d and d.get("asks"):return [(float(x["p"]),float(x["p"])*float(x["s"])*m) for x in d["asks"] if float(x.get("p",0))>0 and float(x.get("s",0))>0]
-    elif ex=="BingX":
-        d=gbx("/openApi/swap/v2/quote/depth",{"symbol":sym,"limit":100},2)
-        if d and d.get("asks"):return [(float(p),float(p)*float(q)) for p,q in d["asks"] if float(p)>0 and float(q)>0]
-    return []
+    u={"Binance":f"https://binance.com{cl}&limit=500","Bybit":f"https://bybit.com{cl}&limit=200","OKX":f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400","Bitget":f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150"}.get(ex)
+    if ex in("Binance","Bybit"):
+        d=cf(u);a=d.get("asks") if ex=="Binance" and d else (d.get("result",{}).get("a") if d and d.get("retCode")==0 else None)
+        return [(float(p),float(p)*float(q)) for p,q in (a or []) if float(p)>0 and float(q)>0]
+    if ex in("OKX","Bitget"):
+        d=fj(u,1);a=next(iter(d["data"]),{}).get("asks") if ex=="OKX" and d and d.get("code")=="0" and d.get("data") else (d.get("data",{}).get("asks") if d and d.get("code")=="00000" else None)
+        return [(float(p),float(p)*float(q)) for p,q,*_ in (a or []) if float(p)>0 and float(q)>0]
+    if ex=="Gate":
+        gs=sym.replace("-","_");c=fj(f"{GT}/api/v4/futures/usdt/contracts/{gs}",1);m=float(c.get("quanto_multiplier",1)) if c and c.get("quanto_multiplier") else 1.0;d=fj(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100",1)
+        return [(float(x["p"]),float(x["p"])*float(x["s"])*m) for x in (d.get("asks") if d else []) if float(x.get("p",0))>0 and float(x.get("s",0))>0]
+    d=gbx("/openApi/swap/v2/quote/depth",{"symbol":sym,"limit":100})
+    return [(float(p),float(p)*float(q)) for p,q in (d.get("asks") if d else []) if float(p)>0 and float(q)>0]
 
 def fund_tag(sym):
-    cl,rates=sym.replace("-",""),[]
-    bd=cf(f"https://binance.com{cl}")
-    if bd and isinstance(bd,dict) and "lastFundingRate" in bd:rates.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
-    by=cf(f"https://bybit.com{cl}")
-    if by and by.get("retCode")==0 and by.get("result",{}).get("list"):
-        it=by["result"]["list"][0]
-        if it.get("fundingRate"):rates.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime",0)),"Bybit"))
-    bx=gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym},2)
-    if bx and isinstance(bx,dict) and "lastFundingRate" in bx:rates.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime",0)),"BingX"))
-    if not rates:return ""
-    fr,nxt,ex=min(rates,key=lambda x:x[0])
-    now=time.time()*1000
-    nxts=[max(0,int((r[1]-now)/60000)) for r in rates if r[1]>now]
-    ml=min(nxts) if nxts else (max(0,int((nxt-now)/60000)) if nxt>0 else 0)
-    ts=f"через {ml} мин" if nxts or nxt>0 else ""
-    if fr<=-0.15:return f"🚨 <b>Фандинг [{ex}] {round(fr,2)}% ({ts} — риск сквиза!)</b>" if ts else f"🚨 <b>Фандинг [{ex}] {round(fr,2)}% (риск сквиза!)</b>"
-    if fr>=0.03:return f"✅ Фандинг [{ex}] +{round(fr,3)}% ({ts})" if ts else f"✅ Фандинг [{ex}] +{round(fr,3)}%"
-    return f"Фандинг [{ex}] {round(fr,3)}% ({ts})" if ts else f"Фандинг [{ex}] {round(fr,3)}%"
-def depth_info(sym,ob_l,ob_h,pr,cs4):
-    cl,tot,walls,act=sym.replace("-",""),0.0,[],[]
+    cl,rt=sym.replace("-",""),[];bd=cf(f"https://binance.com{cl}");by=cf(f"https://bybit.com{cl}");bx=gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
+    if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
+    if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
+        it=next(iter(by["result"]["list"]),{})
+        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime",0)),"Bybit"))
+    if isinstance(bx,dict) and "lastFundingRate" in bx:rt.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime",0)),"BingX"))
+    if not rt:return ""
+    fr,nxt,ex=min(rt);nw=time.time()*1000;nx=[max(0,int((t-nw)/60000)) for _,t,_ in rt if t>nw];ml=min(nx) if nx else (max(0,int((nxt-nw)/60000)) if nxt>0 else 0);ts=f" ({f'через {ml} мин' if nx or nxt>0 else ''})" if nx or nxt>0 else ""
+    return f"🚨 <b>Фандинг [{ex}] {round(fr,2)}%{ts} — риск сквиза!</b>" if fr<=-0.15 else (f"✅ Фандинг [{ex}] +{round(fr,3)}%{ts}" if fr>=0.03 else f"Фандинг [{ex}] {round(fr,3)}%{ts}")
+
+def depth_info(sym,ol,oh,pr,cs4):
+    cl,tot,wl,ac=sym.replace("-",""),0.0,[],[]
     for ex in ("Binance","Bybit","OKX","Bitget","Gate","BingX"):
         a=asks_ex(ex,sym,cl)
         if not a:continue
-        act.append(ex)
-        avg=sum(u for _,u in a)/len(a)
-        in_ob=[(p,u) for p,u in a if ob_l<=p<=ob_h*1.005]
-        if not in_ob:continue
-        tot+=sum(u for _,u in in_ob)
-        wp,wu=max(in_ob,key=lambda x:x[1])
-        walls.append((wu,wp,wu/avg if avg>0 else 0,ex))
-    if not walls:return f"в OB стен нет ({'/'.join(act) or 'нет связи'})",0.0
-    walls.sort(key=lambda x:-x[0])
-    wu,wp,rt,ex=walls[0]
-    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":8})
+        ac.append(ex);av=sum(u for _,u in a)/len(a);io=[(p,u) for p,u in a if ol<=p<=oh*1.005]
+        if io:tot+=sum(u for _,u in io);wu,wp=max((u,p) for p,u in io);wl.append((wu,wp,wu/av if av>0 else 0,ex))
+    if not wl:return f"в OB стен нет ({'/'.join(ac) or 'нет связи'})",0.0
+    wl.sort(reverse=True);wu,wp,rt,ex=wl[0];r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":8})
     if r1 and len(r1)>=4:
-        s1=sorted(r1,key=lambda x:int(x["time"]))
-        vs=[float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"]) for c in s1[-4:-1]]
-        a1=sum(vs)/len(vs) if vs else 0
-        um,ch=a1/60.0,float(s1[-1].get("quoteVolume",0)) or float(s1[-1].get("volume",0))*float(s1[-1]["close"])
-        prs="⚠️ высокий напор" if a1>0 and ch>a1*1.4 else "📉 напор стихает"
-    else:
-        um,prs=(float(cs4[-2].get("quoteVolume",0)) or float(cs4[-2].get("volume",0))*float(cs4[-2]["close"]))/240.0,""
-    em=round(tot/um,1) if um>0 else 0
-    et=f"🛡 <b>БЕТОН (~{em} мин)</b>" if em>=5.0 else (f"⚡ съедят за ~{em} мин" if em>0 else "")
-    bex=[w[3] for w in walls if w[2]>=3.5 and w[0]>=8000]
-    el="+".join(bex) if len(bex)>1 else ex
+        s1=sorted(r1,key=lambda x:int(x["time"]));vs=[float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"]) for c in s1[-4:-1]];a1=sum(vs)/len(vs) if vs else 0
+        um,ch=a1/60.0,float(s1[-1].get("quoteVolume",0)) or float(s1[-1].get("volume",0))*float(s1[-1]["close"]);prs="⚠️ высокий напор" if a1>0 and ch>a1*1.4 else "📉 напор стихает"
+    else:um,prs=(float(cs4[-2].get("quoteVolume",0)) or float(cs4[-2].get("volume",0))*float(cs4[-2]["close"]))/240.0,""
+    em=round(tot/um,1) if um>0 else 0;et=f"🛡 <b>БЕТОН (~{em} мин)</b>" if em>=5.0 else (f"⚡ съедят за ~{em} мин" if em>0 else "");bx=[e for w_u,_,r_t,e in wl if r_t>=3.5 and w_u>=8000];el="+".join(bx) if len(bx)>1 else ex
     if rt>=3.5 and wu>=8000:
         time.sleep(15)
-        a2=asks_ex(ex,sym,cl)
-        if sum(u for p,u in a2 if abs(p-wp)/wp<=0.0015)>=wu*0.5:
-            tr=""
-            if abs(wp-pr)/pr<=0.004:
-                td=cf(f"https://binance.com{cl}&limit=200")
-                if isinstance(td,list):
-                    bv=sum(float(t["p"])*float(t["q"]) for t in td if not t.get("m") and abs(float(t["p"])-wp)/wp<=0.002)
-                    if bv>=5000:tr=f" + 🔥 лента: <b>${int(bv):,}</b> в стену!"
-            pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bex)>1 else "🧱 <b>СТЕНА"
+        if sum(u for p,u in asks_ex(ex,sym,cl) if abs(p-wp)/wp<=0.0015)>=wu*0.5:
+            td=cf(f"https://binance.com{cl}&limit=200") if abs(wp-pr)/pr<=0.004 else None
+            bv=sum(float(t["p"])*float(t["q"]) for t in td if not t.get("m") and abs(float(t["p"])-wp)/wp<=0.002) if isinstance(td,list) else 0
+            tr=f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv>=5000 else "";pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx)>1 else "🧱 <b>СТЕНА"
             return f"{pf} [{el}] ✅ 15с!</b> @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b> (в OB: ${int(tot):,}, x{round(rt,1)}) | {et} ({prs}){tr}",tot
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с)!</b> Была @ <code>{fmt(wp)}</code> на ${int(wu):,}",max(0.0,tot-wu)
     return f"[{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b> (в OB: ${int(tot):,}) | {et} ({prs})",tot
 
-def fvg_b(cs,pr,lb=5):
+def fvg_b(cs,pr):
     cl=cs[:-1]
-    for j in range(len(cl)-3,max(0,len(cl)-(lb+3)),-1):
+    for j in range(len(cl)-3,max(0,len(cl)-8),-1):
         c1h,c3l=float(cl[j]["high"]),float(cl[j+2]["low"])
-        if c3l>c1h and ((c3l-c1h)/c1h)*100>=0.3 and min(float(c["low"]) for c in cl[j+3:]+[cs[-1]])>c1h+(c3l-c1h)*0.5 and pr>c3l*0.995:
-            return fmt(c1h),fmt(c3l)
-    return None
+        if c3l>c1h and ((c3l-c1h)/c1h)*100>=0.3 and min(float(c["low"]) for c in cl[j+3:]+[cs[-1]])>c1h+(c3l-c1h)*0.5 and pr>c3l*0.995:return fmt(c1h),fmt(c3l)
 
 def check_ob(sym):
     res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":150})
     if not res or len(res)<30:return None
-    cs=sorted(res,key=lambda x:int(x["time"]))
-    pr,hi=float(cs[-1]["close"]),float(cs[-1]["high"])
+    cs=sorted(res,key=lambda x:int(x["time"]));pr,hi=float(cs[-1]["close"]),float(cs[-1]["high"])
     if pr<=0 or any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>45.0 for c in cs[-15:] if float(c["low"])>0):return None
-    hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs)
-    pos=(pr-hl)/(hh-hl) if hh>hl else 0
+    hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if ((hh-pr)/hh)*100<12.0 or ((pr-hl)/pr)*100<8.0 or pos<0.08 or pos>0.65:return None
-    ob=None
-    for i in range(len(cs)-7,max(0,len(cs)-45),-1):
-        op,cl,ol,oh=float(cs[i]["open"]),float(cs[i]["close"]),float(cs[i]["low"]),float(cs[i]["high"])
-        if cl<=op or oh<=ol:continue
-        af=cs[i+1:-2]
-        if len(af)<4 or ((oh-min(float(c["low"]) for c in af))/oh)*100<4.5:continue
-        mi=min(range(len(af)),key=lambda k:float(af[k]["low"]))
-        if mi<1 or max(float(c["high"]) for c in af[mi:])>=ol:continue
-        rh=max(hi,float(cs[-2]["high"]))
-        if rh<ol:continue
-        sw,pb=((rh-oh)/oh)*100,max(0.0,((oh-pr)/oh)*100)
-        if sw>2.5 or pb>4.0 or pr<ol*0.985:continue
-        ob=(f"тест OB + свип <b>+{round(sw,1)}%</b>" if sw>0 else "внутри зоны OB",round(pb,1),ol,oh)
-        break
+    ob=next(((f"тест OB + свип <b>+{round(((max(hi,float(cs[-2]['high']))-float(cs[i]['high']))/float(cs[i]['high']))*100,1)}%</b>" if max(hi,float(cs[-2]['high']))>float(cs[i]['high']) else "внутри зоны OB",round(max(0.0,((float(cs[i]['high'])-pr)/float(cs[i]['high']))*100),1),float(cs[i]['low']),float(cs[i]['high'])) for i in range(len(cs)-7,max(0,len(cs)-45),-1) if float(cs[i]['close'])>float(cs[i]['open']) and float(cs[i]['high'])>float(cs[i]['low']) and len(cs[i+1:-2])>=4 and ((float(cs[i]['high'])-min(float(c['low']) for c in cs[i+1:-2]))/float(cs[i]['high']))*100>=4.5 and (mi:=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]['low'])))>=1 and max(float(c['high']) for c in cs[i+1:-2][mi:])<float(cs[i]['low']) and max(hi,float(cs[-2]['high']))>=float(cs[i]['low']) and ((max(hi,float(cs[-2]['high']))-float(cs[i]['high']))/float(cs[i]['high']))*100<=2.5 and max(0.0,((float(cs[i]['high'])-pr)/float(cs[i]['high']))*100)<=4.0 and pr>=float(cs[i]['low'])*0.985),None)
     if not ob:return None
-    ftf,fb="4H",fvg_b(cs,pr,5)
+    st,pbv,obl,obh=ob;ftf,fb="4H",fvg_b(cs,pr)
     if not fb:
-        r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":20})
-        if r1 and len(r1)>=12:fb,ftf=fvg_b(sorted(r1,key=lambda x:int(x["time"])),pr,8),"1H"
+        r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":40})
+        if r1 and len(r1)>=10:fb=fvg_b(sorted(r1,key=lambda x:int(x["time"])),pr);ftf="1H" if fb else "4H"
     if not fb:return None
-    st,pbv,ol,oh=ob
-    di,vol=depth_info(sym,ol,oh,pr,cs)
-    return {"s":sym.replace("-",""),"rs":sym,"st":st,"pb":pbv,"obl":fmt(ol),"obh":fmt(oh),"fl":fb[0],"fh":fb[1],"ftf":ftf,"dp":di,"fr":fund_tag(sym),"vol":vol,"pr":fmt(pr)}
+    dp,tot=depth_info(sym,obl,obh,pr,cs);return {"s":sym,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fb[0],"fh":fb[1],"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr)}
 
 def tg(txt):
-    u="https://api.telegram"+f".org/bot{BOT_TOKEN}/sendMessage"
-    ch,cur=[],""
+    u=f"https://telegram.org{BOT}/sendMessage";ch,cur=[],""
     for ln in txt.split("\n"):
         if len(cur)+len(ln)+1>3800:ch.append(cur);cur=ln
         else:cur+=("\n" if cur else "")+ln
-    if cur:ch.append(cur)
-    for c in ch:
+    for c in ch+[cur] if cur else ch:
         for pm in ({"parse_mode":"HTML","disable_web_page_preview":True},{"disable_web_page_preview":True}):
-            try:
-                urllib.request.urlopen(urllib.request.Request(u,data=json.dumps({"chat_id":CHAT_ID,"text":c,**pm}).encode(),headers={"Content-Type":"application/json"}),timeout=10)
-                break
+            try:urllib.request.urlopen(urllib.request.Request(u,data=json.dumps({"chat_id":CID,"text":c,**pm}).encode(),headers={"Content-Type":"application/json"}),timeout=10);break
             except Exception:pass
         time.sleep(0.5)
 
-def main():
-    raw=gbx("/openApi/swap/v2/quote/contracts")
-    syms=[i["symbol"] for i in raw if i.get("currency")=="USDT" and i.get("status")==1 and not i["symbol"].startswith("NCSK")] if raw else []
-    if not syms:return tg("Не удалось получить список фьючерсов BingX.")
-    with ThreadPoolExecutor(max_workers=4) as ex:found=[r for r in ex.map(check_ob,syms) if r]
-    if not found:return tg(f"✅ Проверено {len(syms)} пар [4H]. Сетапов по нисходящему тренду сейчас нет.")
-    found.sort(key=lambda x:(-x["vol"],x["pb"]))
-    lns=[f"🧱 <b>4H Bearish OB + нижний FVG + Умный Стакан</b> (проверено {len(syms)} пар):\n"]
-    for it in found[:30]:
-        lk=f"https://bingx.com{it['rs']}"
-        fs=f" | {it['fr']}" if it['fr'] else ""
-        lns.append(f"• <b>{it['s']}</b> [4H] — {it['st']}, откат <b>{it['pb']}%</b> (<a href='{lk}'>график</a>)\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | {it['dp']}\n  FVG цель [{it['ftf']}]: <code>{it['fl']}</code>–<code>{it['fh']}</code>{fs} (цена: {it['pr']})")
-    tg("\n".join(lns))
-
-main()
+raw=gbx("/openApi/swap/v2/quote/contracts");syms=[i["symbol"] for i in raw if i.get("currency")=="USDT" and i.get("status")==1 and not i["symbol"].startswith("NCSK")] if raw else []
+if not syms:tg("Не удалось получить список фьючерсов BingX.")
+else:
+    with ThreadPoolExecutor(4) as ex:res=list(filter(None,ex.map(check_ob,syms)))
+    if not res:tg(f"✅ Проверено {len(syms)} пар [4H]. Сетапов по нисходящему тренду сейчас нет.")
+    else:
+        res.sort(key=lambda x:(-x["vol"],x["pb"]));lns=[f"🧱 <b>4H Bearish OB + нижний FVG + Умный Стакан</b> (проверено {len(syms)} пар):\n"]
+        for it in res[:30]:lns.append(f"• <b>{it['s']}</b> [4H] — {it['st']}, откат <b>{it['pb']}%</b> (<a href='https://bingx.com{it['s']}'>график</a>)\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | {it['dp']}\n  FVG цель [{it['ftf']}]: <code>{it['fl']}</code>–<code>{it['fh']}</code>{' | '+it['fr'] if it['fr'] else ''} (цена: {it['pr']})")
+        tg("\n".join(lns))
