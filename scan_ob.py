@@ -1,7 +1,9 @@
 import os,time,json,urllib.request,urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-BOT,CID=os.environ["BOT_TOKEN"].strip(),os.environ["CHAT_ID"].strip()
+BOT=os.environ["BOT_TOKEN"].strip().strip("<>")
+if BOT.lower().startswith("bot"):BOT=BOT[3:].strip()
+CID=os.environ["CHAT_ID"].strip().strip("<>")
 REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
 BX,OKX,BG,GT="https://bingx.com","https://okx.com","https://bitget.com","https://gateio.ws"
 fmt=lambda v:f"{v:.8g}"
@@ -53,7 +55,7 @@ def depth_info(sym,ol,oh,pr,cs4):
         ac.append(ex);av=sum(u for _,u in a)/len(a);io=[(p,u) for p,u in a if ol<=p<=oh*1.005]
         if io:tot+=sum(u for _,u in io);wu,wp=max((u,p) for p,u in io);wl.append((wu,wp,wu/av if av>0 else 0,ex))
     if not wl:return f"в OB стен нет ({'/'.join(ac) or 'нет связи'})",0.0
-    wl.sort(reverse=True);wu,wp,rt,ex=wl;r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":8})
+    wl.sort(reverse=True);wu,wp,rt,ex=next(iter(wl));r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":8})
     if r1 and len(r1)>=4:
         s1=sorted(r1,key=lambda x:int(x["time"]));vs=[float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"]) for c in s1[-4:-1]];a1=sum(vs)/len(vs) if vs else 0
         um,ch=a1/60.0,float(s1[-1].get("quoteVolume",0)) or float(s1[-1].get("volume",0))*float(s1[-1]["close"]);prs="⚠️ высокий напор" if a1>0 and ch>a1*1.4 else "📉 напор стихает"
@@ -89,7 +91,7 @@ def check_ob(sym):
         r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":40})
         if r1 and len(r1)>=10:fb=fvg_b(sorted(r1,key=lambda x:int(x["time"])),pr);ftf="1H" if fb else "4H"
     if not fb:return None
-    dp,tot=depth_info(sym,obl,obh,pr,cs);return {"s":sym,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fb,"fh":fb,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr)}
+    fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs);return {"s":sym,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr)}
 
 def tg(txt):
     u=f"https://telegram.org{BOT}/sendMessage";ch,cur=[],""
