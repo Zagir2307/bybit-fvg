@@ -37,8 +37,8 @@ def gbx(p,pr=None):
 def pa(rows,m=1.0):
     out=[]
     for x in rows or []:
-        p=float(x["p"] if isinstance(x,dict) else x[0])
-        q=float(x["s"] if isinstance(x,dict) else x[1])
+        if isinstance(x,dict):p,q=float(x["p"]),float(x["s"])
+        else:it=iter(x);p,q=float(next(it)),float(next(it))
         if p>0 and q>0:out.append((p,p*q*m))
     return out
 
@@ -89,7 +89,7 @@ def depth_info(sym,ol,oh,pr,cs4):
             if io:zs=sum(u for _,u in io);tot+=zs;wu,wp=max((u,p) for p,u in io);wl.append((wu,wp,wu/av if av>0 else 0,wu/zs if zs>0 else 0,ex))
     um,v1h=vol_1h(sym,cs4);exl="/".join(ac) or "нет связи"
     if not wl:return f"в OB стен нет (биржи: {exl})\n  {v1h}",0.0
-    wl.sort(reverse=True);wu,wp,rt,sh,ex=wl;em=round(tot/um,1) if um>0 else 0
+    wl.sort(reverse=True);wu,wp,rt,sh,ex=next(iter(wl));em=round(tot/um,1) if um>0 else 0
     et=f"🛡 <b>БЕТОН (~{em} мин)</b>" if em>=5.0 else (f"⚡ съедят за ~{em} мин" if em>0 else "")
     bx=[e for w_u,_,r_t,s_h,e in wl if w_u>=5000 and (r_t>=2.0 or s_h>=0.2)];el="+".join(bx) if len(bx)>1 else ex
     if wu>=5000 and (rt>=2.0 or sh>=0.2):
