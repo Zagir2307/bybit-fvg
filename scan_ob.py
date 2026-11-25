@@ -5,7 +5,14 @@ BOT=os.environ["BOT_TOKEN"].strip().strip("<>")
 if BOT.lower().startswith("bot"):BOT=BOT[3:].strip()
 CID=os.environ["CHAT_ID"].strip().strip("<>")
 REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
-BX,OKX,BG,GT="https://bingx.com","https://okx.com","https://bitget.com","https://gateio.ws"
+H="https://"
+BX=H+"open-api."+"bingx"+".com"
+BN=H+"fapi."+"binance"+".com"
+BY=H+"api."+"bybit"+".com"
+OKX=H+"www."+"okx"+".com"
+BG=H+"api."+"bitget"+".com"
+GT=H+"api."+"gateio"+".ws"
+TG=H+"api."+"telegram"+".org"
 fmt=lambda v:f"{v:.8g}"
 ERR=[]
 
@@ -14,7 +21,7 @@ def fj(u,r=2):
         try:
             with urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"}),timeout=8) as w:return json.loads(w.read().decode())
         except Exception as e:
-            ERR.append(f"{u[:35]} -> {e}");time.sleep(0.25+i*0.3)
+            ERR.append(f"{u[:40]} -> {e}");time.sleep(0.25+i*0.3)
 
 def cf(u):
     d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}",2) if REL else None
@@ -25,7 +32,7 @@ def gbx(p,pr=None):
     return d["data"] if isinstance(d,dict) and d.get("code")==0 else None
 
 def asks_ex(ex,sym,cl):
-    u={"Binance":"https://fapi."+"://binance.com"+cl+"&limit=500","Bybit":"https://api."+"://bybit.com"+cl+"&limit=200","OKX":f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400","Bitget":f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150"}.get(ex)
+    u={"Binance":f"{BN}/fapi/v1/depth?symbol={cl}&limit=500","Bybit":f"{BY}/v5/market/orderbook?category=linear&symbol={cl}&limit=200","OKX":f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400","Bitget":f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150"}.get(ex)
     if ex in("Binance","Bybit"):
         d=cf(u);a=d.get("asks") if ex=="Binance" and isinstance(d,dict) else (d.get("result",{}).get("a") if isinstance(d,dict) and d.get("retCode")==0 else None)
         return [(float(p),float(p)*float(q)) for p,q in (a or []) if float(p)>0 and float(q)>0]
@@ -39,7 +46,7 @@ def asks_ex(ex,sym,cl):
     return [(float(p),float(p)*float(q)) for p,q in (d.get("asks") if isinstance(d,dict) else []) if float(p)>0 and float(q)>0]
 
 def fund_tag(sym):
-    cl,rt=sym.replace("-",""),[];bd=cf("https://fapi."+"://binance.com"+cl);by=cf("https://api."+"://bybit.com"+cl);bx=gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
+    cl,rt=sym.replace("-",""),[];bd=cf(f"{BN}/fapi/v1/premiumIndex?symbol={cl}");by=cf(f"{BY}/v5/market/tickers?category=linear&symbol={cl}");bx=gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
     if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
     if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
         it=next(iter(by["result"]["list"]),{})
@@ -66,7 +73,7 @@ def depth_info(sym,ol,oh,pr,cs4):
     if rt>=3.5 and wu>=8000:
         time.sleep(15)
         if sum(u for p,u in asks_ex(ex,sym,cl) if abs(p-wp)/wp<=0.0015)>=wu*0.5:
-            td=cf("https://fapi."+"://binance.com"+cl+"&limit=200") if abs(wp-pr)/pr<=0.004 else None
+            td=cf(f"{BN}/fapi/v1/aggTrades?symbol={cl}&limit=200") if abs(wp-pr)/pr<=0.004 else None
             bv=sum(float(t["p"])*float(t["q"]) for t in td if not t.get("m") and abs(float(t["p"])-wp)/wp<=0.002) if isinstance(td,list) else 0
             tr=f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv>=5000 else "";pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx)>1 else "🧱 <b>СТЕНА"
             return f"{pf} [{el}] ✅ 15с!</b> @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b> (в OB: ${int(tot):,}, x{round(rt,1)}) | {et} ({prs}){tr}",tot
@@ -96,7 +103,7 @@ def check_ob(sym):
     fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs);return {"s":sym,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr)}
 
 def tg(txt):
-    u="https://api."+"telegram.org"+"/bot"+BOT+"/sendMessage";ch,cur=[],""
+    u=f"{TG}/bot{BOT}/sendMessage";ch,cur=[],""
     for ln in txt.split("\n"):
         if len(cur)+len(ln)+1>3800:ch.append(cur);cur=ln
         else:cur=f"{cur}\n{ln}" if cur else ln
