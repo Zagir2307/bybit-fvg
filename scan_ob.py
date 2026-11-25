@@ -23,7 +23,7 @@ def gbx(p,pr=None):
     return d["data"] if d and d.get("code")==0 else None
 
 def asks_ex(ex,sym,cl):
-    u={"Binance":f"https://binance.com{cl}&limit=500","Bybit":f"https://bybit.com{cl}&limit=200","OKX":f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400","Bitget":f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150"}.get(ex)
+    u={"Binance":"https://fapi."+"://binance.com"+cl+"&limit=500","Bybit":"https://api."+"://bybit.com"+cl+"&limit=200","OKX":f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400","Bitget":f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150"}.get(ex)
     if ex in("Binance","Bybit"):
         d=cf(u);a=d.get("asks") if ex=="Binance" and d else (d.get("result",{}).get("a") if d and d.get("retCode")==0 else None)
         return [(float(p),float(p)*float(q)) for p,q in (a or []) if float(p)>0 and float(q)>0]
@@ -37,7 +37,7 @@ def asks_ex(ex,sym,cl):
     return [(float(p),float(p)*float(q)) for p,q in (d.get("asks") if d else []) if float(p)>0 and float(q)>0]
 
 def fund_tag(sym):
-    cl,rt=sym.replace("-",""),[];bd=cf(f"https://binance.com{cl}");by=cf(f"https://bybit.com{cl}");bx=gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
+    cl,rt=sym.replace("-",""),[];bd=cf("https://fapi."+"://binance.com"+cl);by=cf("https://api."+"://bybit.com"+cl);bx=gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
     if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
     if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
         it=next(iter(by["result"]["list"]),{})
@@ -64,7 +64,7 @@ def depth_info(sym,ol,oh,pr,cs4):
     if rt>=3.5 and wu>=8000:
         time.sleep(15)
         if sum(u for p,u in asks_ex(ex,sym,cl) if abs(p-wp)/wp<=0.0015)>=wu*0.5:
-            td=cf(f"https://binance.com{cl}&limit=200") if abs(wp-pr)/pr<=0.004 else None
+            td=cf("https://fapi."+"://binance.com"+cl+"&limit=200") if abs(wp-pr)/pr<=0.004 else None
             bv=sum(float(t["p"])*float(t["q"]) for t in td if not t.get("m") and abs(float(t["p"])-wp)/wp<=0.002) if isinstance(td,list) else 0
             tr=f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv>=5000 else "";pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx)>1 else "🧱 <b>СТЕНА"
             return f"{pf} [{el}] ✅ 15с!</b> @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b> (в OB: ${int(tot):,}, x{round(rt,1)}) | {et} ({prs}){tr}",tot
@@ -94,7 +94,7 @@ def check_ob(sym):
     fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs);return {"s":sym,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr)}
 
 def tg(txt):
-    u=f"https://telegram.org{BOT}/sendMessage";ch,cur=[],""
+    u="https://api."+"telegram.org"+"/bot"+BOT+"/sendMessage";ch,cur=[],""
     for ln in txt.split("\n"):
         if len(cur)+len(ln)+1>3800:ch.append(cur);cur=ln
         else:cur=f"{cur}\n{ln}" if cur else ln
