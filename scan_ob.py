@@ -42,7 +42,7 @@ def fund_tag(sym):
         if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime",0)),"Bybit"))
     if isinstance(bx,dict) and "lastFundingRate" in bx:rt.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime",0)),"BingX"))
     if not rt:return ""
-    fr,nxt,ex=min(rt);nw=time.time()*1000;nx=[max(0,int((t-nw)/60000)) for _,t,_ in rt if t>nw];ml=min(nx) if nx else (max(0,int((nxt-nw)/60000)) if nxt>0 else 0);ts=f" ({f'через {ml} мин' if nx or nxt>0 else ''})" if nx or nxt>0 else ""
+    fr,nxt,ex=min(rt);nw=time.time()*1000;nx=[max(0,int((t-nw)/60000)) for _,t,_ in rt if t>nw];ml=min(nx) if nx else (max(0,int((nxt-nw)/60000)) if nxt>0 else 0);ts=f" (через {ml} мин)" if nx or nxt>0 else ""
     return f"🚨 <b>Фандинг [{ex}] {round(fr,2)}%{ts} — риск сквиза!</b>" if fr<=-0.15 else (f"✅ Фандинг [{ex}] +{round(fr,3)}%{ts}" if fr>=0.03 else f"Фандинг [{ex}] {round(fr,3)}%{ts}")
 
 def depth_info(sym,ol,oh,pr,cs4):
@@ -53,7 +53,7 @@ def depth_info(sym,ol,oh,pr,cs4):
         ac.append(ex);av=sum(u for _,u in a)/len(a);io=[(p,u) for p,u in a if ol<=p<=oh*1.005]
         if io:tot+=sum(u for _,u in io);wu,wp=max((u,p) for p,u in io);wl.append((wu,wp,wu/av if av>0 else 0,ex))
     if not wl:return f"в OB стен нет ({'/'.join(ac) or 'нет связи'})",0.0
-    wl.sort(reverse=True);wu,wp,rt,ex=wl[0];r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":8})
+    wl.sort(reverse=True);wu,wp,rt,ex=wl;r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":8})
     if r1 and len(r1)>=4:
         s1=sorted(r1,key=lambda x:int(x["time"]));vs=[float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"]) for c in s1[-4:-1]];a1=sum(vs)/len(vs) if vs else 0
         um,ch=a1/60.0,float(s1[-1].get("quoteVolume",0)) or float(s1[-1].get("volume",0))*float(s1[-1]["close"]);prs="⚠️ высокий напор" if a1>0 and ch>a1*1.4 else "📉 напор стихает"
@@ -89,25 +89,25 @@ def check_ob(sym):
         r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":40})
         if r1 and len(r1)>=10:fb=fvg_b(sorted(r1,key=lambda x:int(x["time"])),pr);ftf="1H" if fb else "4H"
     if not fb:return None
-    dp,tot=depth_info(sym,obl,obh,pr,cs);return {"s":sym,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fb[0],"fh":fb[1],"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr)}
+    dp,tot=depth_info(sym,obl,obh,pr,cs);return {"s":sym,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fb,"fh":fb,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr)}
 
 def tg(txt):
     u=f"https://telegram.org{BOT}/sendMessage";ch,cur=[],""
     for ln in txt.split("\n"):
         if len(cur)+len(ln)+1>3800:ch.append(cur);cur=ln
-        else:cur+=("\n" if cur else "")+ln
-    for c in ch+[cur] if cur else ch:
-        for pm in ({"parse_mode":"HTML","disable_web_page_preview":True},{"disable_web_page_preview":True}):
-            try:urllib.request.urlopen(urllib.request.Request(u,data=json.dumps({"chat_id":CID,"text":c,**pm}).encode(),headers={"Content-Type":"application/json"}),timeout=10);break
-            except Exception:pass
-        time.sleep(0.5)
+        else:cur=f"{cur}\n{ln}" if cur else ln
+    if cur:ch.append(cur)
+    for part in ch:
+        try:urllib.request.urlopen(urllib.request.Request(u,data=urllib.parse.urlencode({"chat_id":CID,"text":part,"parse_mode":"HTML"}).encode()),timeout=10)
+        except Exception as e:print("TG error:",e)
 
-raw=gbx("/openApi/swap/v2/quote/contracts");syms=[i["symbol"] for i in raw if i.get("currency")=="USDT" and i.get("status")==1 and not i["symbol"].startswith("NCSK")] if raw else []
-if not syms:tg("Не удалось получить список фьючерсов BingX.")
-else:
-    with ThreadPoolExecutor(4) as ex:res=list(filter(None,ex.map(check_ob,syms)))
-    if not res:tg(f"✅ Проверено {len(syms)} пар [4H]. Сетапов по нисходящему тренду сейчас нет.")
-    else:
-        res.sort(key=lambda x:(-x["vol"],x["pb"]));lns=[f"🧱 <b>4H Bearish OB + нижний FVG + Умный Стакан</b> (проверено {len(syms)} пар):\n"]
-        for it in res[:30]:lns.append(f"• <b>{it['s']}</b> [4H] — {it['st']}, откат <b>{it['pb']}%</b> (<a href='https://bingx.com{it['s']}'>график</a>)\n  OB: <code>{it['obl']}</code>–<code>{it['obh']}</code> | {it['dp']}\n  FVG цель [{it['ftf']}]: <code>{it['fl']}</code>–<code>{it['fh']}</code>{' | '+it['fr'] if it['fr'] else ''} (цена: {it['pr']})")
-        tg("\n".join(lns))
+def main():
+    cs=gbx("/openApi/swap/v2/quote/contracts")
+    if not cs:tg("Не удалось получить список фьючерсов BingX.");return
+    syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1]
+    res=[r for r in ThreadPoolExecutor(max_workers=10).map(check_ob,syms) if r]
+    if not res:tg(f"Проверено {len(syms)} пар [4H]. Сетапов по нисходящему тренду сейчас нет.");return
+    res.sort(key=lambda x:x["vol"],reverse=True)
+    tg("\n".join([f"🐻 <b>4H Bearish OB + нижний FVG (Даунтренд)</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s'].replace('-','')} [4H]</b> — {r['st']}, откат {r['pb']}%\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['dp']}\n  {r['fr']}" for r in res]))
+
+if __name__=="__main__":main()
