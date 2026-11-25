@@ -7,12 +7,14 @@ CID=os.environ["CHAT_ID"].strip().strip("<>")
 REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
 BX,OKX,BG,GT="https://bingx.com","https://okx.com","https://bitget.com","https://gateio.ws"
 fmt=lambda v:f"{v:.8g}"
+ERR=[]
 
 def fj(u,r=2):
     for i in range(r):
         try:
-            with urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0"}),timeout=8) as w:return json.loads(w.read().decode())
-        except Exception:time.sleep(0.25+i*0.3)
+            with urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"}),timeout=8) as w:return json.loads(w.read().decode())
+        except Exception as e:
+            ERR.append(f"{u[:35]} -> {e}");time.sleep(0.25+i*0.3)
 
 def cf(u):
     d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}",2) if REL else None
@@ -20,21 +22,21 @@ def cf(u):
 
 def gbx(p,pr=None):
     d=cf(f"{BX}{p}"+(f"?{urllib.parse.urlencode(pr)}" if pr else ""))
-    return d["data"] if d and d.get("code")==0 else None
+    return d["data"] if isinstance(d,dict) and d.get("code")==0 else None
 
 def asks_ex(ex,sym,cl):
     u={"Binance":"https://fapi."+"://binance.com"+cl+"&limit=500","Bybit":"https://api."+"://bybit.com"+cl+"&limit=200","OKX":f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400","Bitget":f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150"}.get(ex)
     if ex in("Binance","Bybit"):
-        d=cf(u);a=d.get("asks") if ex=="Binance" and d else (d.get("result",{}).get("a") if d and d.get("retCode")==0 else None)
+        d=cf(u);a=d.get("asks") if ex=="Binance" and isinstance(d,dict) else (d.get("result",{}).get("a") if isinstance(d,dict) and d.get("retCode")==0 else None)
         return [(float(p),float(p)*float(q)) for p,q in (a or []) if float(p)>0 and float(q)>0]
     if ex in("OKX","Bitget"):
-        d=fj(u,1);a=next(iter(d["data"]),{}).get("asks") if ex=="OKX" and d and d.get("code")=="0" and d.get("data") else (d.get("data",{}).get("asks") if d and d.get("code")=="00000" else None)
+        d=fj(u,1);a=next(iter(d["data"]),{}).get("asks") if ex=="OKX" and isinstance(d,dict) and d.get("code")=="0" and d.get("data") else (d.get("data",{}).get("asks") if isinstance(d,dict) and d.get("code")=="00000" else None)
         return [(float(p),float(p)*float(q)) for p,q,*_ in (a or []) if float(p)>0 and float(q)>0]
     if ex=="Gate":
-        gs=sym.replace("-","_");c=fj(f"{GT}/api/v4/futures/usdt/contracts/{gs}",1);m=float(c.get("quanto_multiplier",1)) if c and c.get("quanto_multiplier") else 1.0;d=fj(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100",1)
-        return [(float(x["p"]),float(x["p"])*float(x["s"])*m) for x in (d.get("asks") if d else []) if float(x.get("p",0))>0 and float(x.get("s",0))>0]
+        gs=sym.replace("-","_");c=fj(f"{GT}/api/v4/futures/usdt/contracts/{gs}",1);m=float(c.get("quanto_multiplier",1)) if isinstance(c,dict) and c.get("quanto_multiplier") else 1.0;d=fj(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100",1)
+        return [(float(x["p"]),float(x["p"])*float(x["s"])*m) for x in (d.get("asks") if isinstance(d,dict) else []) if float(x.get("p",0))>0 and float(x.get("s",0))>0]
     d=gbx("/openApi/swap/v2/quote/depth",{"symbol":sym,"limit":100})
-    return [(float(p),float(p)*float(q)) for p,q in (d.get("asks") if d else []) if float(p)>0 and float(q)>0]
+    return [(float(p),float(p)*float(q)) for p,q in (d.get("asks") if isinstance(d,dict) else []) if float(p)>0 and float(q)>0]
 
 def fund_tag(sym):
     cl,rt=sym.replace("-",""),[];bd=cf("https://fapi."+"://binance.com"+cl);by=cf("https://api."+"://bybit.com"+cl);bx=gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
@@ -105,7 +107,7 @@ def tg(txt):
 
 def main():
     cs=gbx("/openApi/swap/v2/quote/contracts")
-    if not cs:tg("Не удалось получить список фьючерсов BingX.");return
+    if not cs:tg(f"Не удалось получить список фьючерсов BingX.\n<code>{ERR[-1] if ERR else 'пустой ответ'}</code>");return
     syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1]
     res=[r for r in ThreadPoolExecutor(max_workers=10).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} пар [4H]. Сетапов по нисходящему тренду сейчас нет.");return
