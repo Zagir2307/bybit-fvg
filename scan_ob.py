@@ -95,13 +95,13 @@ def depth_info(sym,ol,oh,pr,cs4):
     wt=f" (~{wm} мин торгов — <b>{wall_sz(wm)}</b>)" if wm>0 else ""
     bx=[e for w_u,_,r_t,s_h,e in wl if w_u>=5000 and (r_t>=2.0 or s_h>=0.2)];el="+".join(bx) if len(bx)>1 else ex
     if wu>=5000 and (rt>=2.0 or sh>=0.2):
-        time.sleep(5);rem=sum(u for p,u in asks_ex(ex,sym,cl) if abs(p-wp)/wp<=0.002);pct=int(rem/wu*100)
+        time.sleep(15);rem=sum(u for p,u in asks_ex(ex,sym,cl) if abs(p-wp)/wp<=0.002);pct=int(rem/wu*100)
         if rem>=wu*0.6:
             td=cfm(BN,f"/fapi/v1/aggTrades?symbol={cl}&limit=200") if abs(wp-pr)/pr<=0.005 else None
             bv=sum(float(t["p"])*float(t["q"]) for t in td if not t.get("m") and abs(float(t["p"])-wp)/wp<=0.002) if isinstance(td,list) else 0
             tr=f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv>=5000 else "";pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx)>1 else "🧱 <b>СТЕНА"
-            return f"{pf} [{el}] ✅ 5с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
-        return f"⚠️ <b>СПУФ [{ex}] (сняли за 5с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
+            return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
+        return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
 
 def fvg_b(cs,pr):
@@ -127,9 +127,9 @@ def senior_ctx(sym,csd,obl,obh,pr):
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":50})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=10 else []
     gw,gd=b_fvgs(csw,pr) if csw else [],b_fvgs(csd,pr) if csd else []
-    abw=[g for g in gw if g[1]>obh*1.012];abd=[g for g in gd if g[1]>obh*1.012];lns=[]
-    if abw:tw=max(abw,key=lambda x:x[1]);lns.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(tw[0])}–{fmt(tw[1])}</code> (возможен протяг до <code>{fmt(tw[1])}</code>!)")
-    if abd:td=max(abd,key=lambda x:x[1]);lns.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(td[0])}–{fmt(td[1])}</code> (возможен протяг до <code>{fmt(td[1])}</code>!)")
+    abw=[g for g in gw if g>obh*1.012];abd=[g for g in gd if g>obh*1.012];lns=[]
+    if abw:tw=max(abw,key=lambda x:x);lns.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(tw)}–{fmt(tw)}</code> (возможен протяг до <code>{fmt(tw)}</code>!)")
+    if abd:td=max(abd,key=lambda x:x);lns.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(td)}–{fmt(td)}</code> (возможен протяг до <code>{fmt(td)}</code>!)")
     if not lns:
         cw=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gw) or (has_mir(csw,obl,obh) if csw else False)
         cd=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gd) or (has_mir(csd,obl,obh) if csd else False)
@@ -158,7 +158,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
         seg=cs[i+1:cut]
         if len(seg)<3 or ((obh-min(float(c["low"]) for c in seg))/obh)*100<4.5:continue
         mi=min(range(len(seg)),key=lambda k:float(seg[k]["low"]))
-        if mi<1 or max(float(c["high"]) for c in seg[mi:])>obh:continue
+        if mi<1 or max(float(c["high"]) for c in seg[mi:])>obh*1.05:continue
         max_up=max([hi]+[float(c["high"]) for c in cs[i+1+mi:]])
         if max_up>=obl*0.998 and ((max_up-obh)/obh)*100<=5.0 and pr>=obl*0.98:
             st=f"тест OB + свип <b>+{round(((max_up-obh)/obh)*100,1)}%</b>" if max_up>obh else "внутри тела OB"
@@ -172,8 +172,8 @@ def check_ob(sym):
     cs=sorted(res,key=lambda x:int(x["time"]));pr,hi=float(cs[-1]["close"]),float(cs[-1]["high"])
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=15 else []
-    ob,obtf=(scan_tf(csd,pr,float(csd[-1]["high"]),160,3,False),"1D") if csd else (None,"1D")
-    if not ob:ob,obtf=scan_tf(cs,pr,hi,140,7,True),"4H"
+    ob,obtf=(scan_tf(csd,pr,float(csd[-1]["high"]),60,3,False),"1D") if csd else (None,"1D")
+    if not ob:ob,obtf=scan_tf(cs,pr,hi,80,7,True),"4H"
     if not ob:return None
     st,pbv,obl,obh,ob_ts,fvg_ok=ob
     cs1=[]
