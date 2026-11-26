@@ -79,7 +79,6 @@ def vol_1h(sym,cs4):
     if rt>=1.25:return um,f"⚡ 1H объём x{rt} — напор покупателей повышен"
     return um,f"🛡 1H объём x{rt} — напор слабый (пробой маловероятен)"
 def wall_sz(m):return "ОГРОМНАЯ" if m>=10 else ("КРУПНАЯ" if m>=3 else ("СРЕДНЯЯ" if m>=1 else "МЕЛКАЯ"))
-
 def depth_info(sym,ol,oh,pr,cs4):
     cl,tot,wl,ac=sym.replace("-",""),0.0,[],[]
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -138,6 +137,13 @@ def senior_ctx(sym,csd,obl,obh,pr):
         lns.append(f"🔥 <b>МАКСИМАЛЬНОЕ СОВПАДЕНИЕ [{'/'.join(tg)}]</b> — перекрытие имбаланса/зеркального уровня!" if tg else "✅ Старших имбалансов выше нет — зона чистая")
     return "\n  ".join(lns)
 
+def has_bear_fvg(ks,ts_start,obl):
+    sub=[c for c in ks if int(c["time"])>=ts_start] if ts_start else ks
+    for j in range(len(sub)-2):
+        c1l,c3h=float(sub[j]["low"]),float(sub[j+2]["high"])
+        if c1l>c3h and ((c1l-c3h)/c1l)*100>=0.2 and c1l<=obl*1.01:return True
+    return False
+
 def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
@@ -145,7 +151,20 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if ((pr-hl)/pr)*100<8.0 or pos<0.08:return None
     if strict and (((hh-pr)/hh)*100<8.0 or pos>0.75):return None
     cut=-2 if strict else -3
-    return next(((f"тест OB + свип <b>+{round(((max(hi,float(cs[-2]['high']))-float(cs[i]['high']))/float(cs[i]['high']))*100,1)}%</b>" if max(hi,float(cs[-2]['high']))>float(cs[i]['high']) else "внутри зоны OB",round(max(0.0,((float(cs[i]['high'])-pr)/float(cs[i]['high']))*100),1),float(cs[i]['low']),float(cs[i]['high'])) for i in range(len(cs)-gap,max(0,len(cs)-depth),-1) if float(cs[i]['close'])>float(cs[i]['open']) and float(cs[i]['high'])>float(cs[i]['low']) and i+2<len(cs) and float(cs[i+2]['high'])<float(cs[i]['low']) and len(cs[i+1:cut])>=3 and ((float(cs[i]['high'])-min(float(c['low']) for c in cs[i+1:cut]))/float(cs[i]['high']))*100>=4.5 and (mi:=min(range(len(cs[i+1:cut])),key=lambda k:float(cs[i+1:cut][k]['low'])))>=1 and max(float(c['high']) for c in cs[i+1:cut][mi:])<float(cs[i]['low']) and max(hi,float(cs[-2]['high']))>=float(cs[i]['low']) and ((max(hi,float(cs[-2]['high']))-float(cs[i]['high']))/float(cs[i]['high']))*100<=3.0 and max(0.0,((float(cs[i]['high'])-pr)/float(cs[i]['high']))*100)<=18.0),None)
+    for i in range(len(cs)-gap,max(0,len(cs)-depth),-1):
+        obl,obh=float(cs[i]["close"]),float(cs[i]["open"])
+        if obl>=obh or i+2>=len(cs):continue
+        if float(cs[i+1]["close"])>=obl and float(cs[i+2]["close"])>=obl:continue
+        seg=cs[i+1:cut]
+        if len(seg)<3 or ((obh-min(float(c["low"]) for c in seg))/obh)*100<4.5:continue
+        mi=min(range(len(seg)),key=lambda k:float(seg[k]["low"]))
+        if mi<1:continue
+        max_up=max([hi]+[float(c["high"]) for c in cs[i+1+mi:]])
+        if max_up>=obl*0.998 and ((max_up-obh)/obh)*100<=15.0 and max(0.0,((obh-pr)/obh)*100)<=18.0:
+            st=f"тест OB + свип <b>+{round(((max_up-obh)/obh)*100,1)}%</b>" if max_up>obh else "внутри тела OB"
+            fvg_ok=has_bear_fvg(cs[i:i+6],0,obl)
+            return st,round(max(0.0,((obh-pr)/obh)*100),1),obl,obh,int(cs[i]["time"]),fvg_ok
+    return None
 
 def check_ob(sym):
     res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":160})
@@ -156,10 +175,12 @@ def check_ob(sym):
     ob,obtf=(scan_tf(csd,pr,float(csd[-1]["high"]),160,3,False),"1D") if csd else (None,"1D")
     if not ob:ob,obtf=scan_tf(cs,pr,hi,140,7,True),"4H"
     if not ob:return None
-    st,pbv,obl,obh=ob;ftf,fb="4H",fvg_b(cs,pr)
-    if not fb:
-        r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
-        if r1 and len(r1)>=10:fb=fvg_b(sorted(r1,key=lambda x:int(x["time"])),pr);ftf="1H" if fb else "4H"
+    st,pbv,obl,obh,ob_ts,fvg_ok=ob
+    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":300})
+    cs1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=10 else []
+    if not fvg_ok and not (cs1 and has_bear_fvg(cs1[:250],ob_ts,obl)):return None
+    ftf,fb="4H",fvg_b(cs,pr)
+    if not fb and cs1:fb=fvg_b(cs1[-45:],pr);ftf="1H" if fb else "4H"
     if not fb:return None
     fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs);sc=senior_ctx(sym,csd,obl,obh,pr)
     return {"s":sym,"tf":obtf,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":sc}
@@ -182,6 +203,6 @@ def main():
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} пар [1D+4H] (объём ≥800k). Сетапов сейчас нет.");return
     res.sort(key=lambda x:x["vol"],reverse=True)
-    tg("\n".join([f"🐻 <b>1D/4H Bearish OB + нижний FVG</b> (проверено {len(syms)} пар, объём ≥800k):\n"]+[f"• <b>{r['s'].replace('-','')} [{r['tf']}]</b> — {r['st']}, откат {r['pb']}%\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    tg("\n".join([f"🐻 <b>1D/4H Bearish OB (тело) + медвежий FVG</b> (проверено {len(syms)} пар, объём ≥800k):\n"]+[f"• <b>{r['s'].replace('-','')} [{r['tf']}]</b> — {r['st']}, откат {r['pb']}%\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
