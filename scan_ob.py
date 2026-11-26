@@ -46,7 +46,7 @@ def get_symbols():
         except Exception:
             continue
     res.sort(key=lambda i: i[1], reverse=True)
-    return res[:180]
+    return res
 
 
 def get_klines(sym, interval, limit=160):
@@ -279,10 +279,10 @@ def analyze_symbol(item):
     else:
         for tf_g, g_list in (("1W", gaps_1w), ("1D", gaps_1d)):
             for gl, gh in g_list:
-                fill_75 = gl + (gh - gl) * 0.75
-                if max_recent_1h >= fill_75 and price <= gh * 1.006:
+                fill_50 = gl + (gh - gl) * 0.50
+                if max_recent_1h >= fill_50 and price <= gh * 1.006:
                     tf_zone = tf_g
-                    zone_low, zone_high = fill_75, gh
+                    zone_low, zone_high = fill_50, gh
                     status = f"перекрытие имбаланса [{tf_g}]"
                     is_pure_fvg_fill = True
                     break
