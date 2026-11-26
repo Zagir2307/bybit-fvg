@@ -150,7 +150,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if ((pr-hl)/pr)*100<8.0 or pos<0.08:return None
     if strict and (((hh-pr)/hh)*100<8.0 or pos>0.75):return None
-    cut=-2 if strict else -3
+    cut=-4 if strict else -3
     for i in range(len(cs)-gap,max(0,len(cs)-depth),-1):
         obl,obh=float(cs[i]["close"]),float(cs[i]["open"])
         if obl>=obh or i+2>=len(cs):continue
@@ -158,8 +158,8 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
         seg=cs[i+1:cut]
         if len(seg)<3 or ((obh-min(float(c["low"]) for c in seg))/obh)*100<4.5:continue
         mi=min(range(len(seg)),key=lambda k:float(seg[k]["low"]))
-        if mi<1 or max(float(c["high"]) for c in seg[mi:])>obh*1.05:continue
-        max_up=max([hi]+[float(c["high"]) for c in cs[i+1+mi:]])
+        if mi<1 or max(float(c["high"]) for c in seg[mi:])>=obl:continue
+        max_up=max([hi]+[float(c["high"]) for c in cs[cut:]])
         if max_up>=obl*0.998 and ((max_up-obh)/obh)*100<=5.0 and pr>=obl*0.98:
             st=f"тест OB + свип <b>+{round(((max_up-obh)/obh)*100,1)}%</b>" if max_up>obh else "внутри тела OB"
             fvg_ok=has_bear_fvg(cs[i:i+6],0,obl)
@@ -172,8 +172,8 @@ def check_ob(sym):
     cs=sorted(res,key=lambda x:int(x["time"]));pr,hi=float(cs[-1]["close"]),float(cs[-1]["high"])
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=15 else []
-    ob,obtf=(scan_tf(csd,pr,float(csd[-1]["high"]),60,3,False),"1D") if csd else (None,"1D")
-    if not ob:ob,obtf=scan_tf(cs,pr,hi,80,7,True),"4H"
+    ob,obtf=(scan_tf(csd,pr,float(csd[-1]["high"]),160,3,False),"1D") if csd else (None,"1D")
+    if not ob:ob,obtf=scan_tf(cs,pr,hi,140,7,True),"4H"
     if not ob:return None
     st,pbv,obl,obh,ob_ts,fvg_ok=ob
     cs1=[]
