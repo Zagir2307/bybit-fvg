@@ -158,7 +158,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
         seg=cs[i+1:cut]
         if len(seg)<3 or ((obh-min(float(c["low"]) for c in seg))/obh)*100<4.5:continue
         mi=min(range(len(seg)),key=lambda k:float(seg[k]["low"]))
-        if mi<1:continue
+        if mi<1 or max(float(c["high"]) for c in seg[mi:])>obh:continue
         max_up=max([hi]+[float(c["high"]) for c in cs[i+1+mi:]])
         if max_up>=obl*0.998 and ((max_up-obh)/obh)*100<=5.0 and pr>=obl*0.98:
             st=f"тест OB + свип <b>+{round(((max_up-obh)/obh)*100,1)}%</b>" if max_up>obh else "внутри тела OB"
@@ -206,7 +206,7 @@ def main():
     if not cs:tg(f"Не удалось получить список фьючерсов BingX.\n<code>{ERR[-1] if ERR else 'пустой ответ'}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else [])}
     syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1 and not c["symbol"].startswith("NCSK") and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
-    res=[r for r in ThreadPoolExecutor(max_workers=16).map(check_ob,syms) if r]
+    res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} пар [1D+4H] (объём ≥800k). Сетапов сейчас нет.");return
     res.sort(key=lambda x:x["vol"],reverse=True)
     tg("\n".join([f"🐻 <b>1D/4H Bearish OB (тело) + медвежий FVG</b> (проверено {len(syms)} пар, объём ≥800k):\n"]+[f"• <b>{r['s'].replace('-','')} [{r['tf']}]</b> — {r['st']}, откат {r['pb']}%\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
