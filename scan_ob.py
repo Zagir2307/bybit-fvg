@@ -127,9 +127,9 @@ def senior_ctx(sym,csd,obl,obh,pr):
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":50})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=10 else []
     gw,gd=b_fvgs(csw,pr) if csw else [],b_fvgs(csd,pr) if csd else []
-    abw=[g for g in gw if g>obh*1.012];abd=[g for g in gd if g>obh*1.012];lns=[]
-    if abw:tw=max(abw,key=lambda x:x);lns.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(tw)}–{fmt(tw)}</code> (возможен протяг до <code>{fmt(tw)}</code>!)")
-    if abd:td=max(abd,key=lambda x:x);lns.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(td)}–{fmt(td)}</code> (возможен протяг до <code>{fmt(td)}</code>!)")
+    abw=[g for g in gw if g[1]>obh*1.012];abd=[g for g in gd if g[1]>obh*1.012];lns=[]
+    if abw:tw=max(abw,key=lambda x:x[1]);lns.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(tw[0])}–{fmt(tw[1])}</code> (возможен протяг до <code>{fmt(tw[1])}</code>!)")
+    if abd:td=max(abd,key=lambda x:x[1]);lns.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(td[0])}–{fmt(td[1])}</code> (возможен протяг до <code>{fmt(td[1])}</code>!)")
     if not lns:
         cw=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gw) or (has_mir(csw,obl,obh) if csw else False)
         cd=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gd) or (has_mir(csd,obl,obh) if csd else False)
