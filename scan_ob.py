@@ -137,10 +137,9 @@ def senior_ctx(sym,csd,obl,obh,pr):
         lns.append(f"🔥 <b>МАКСИМАЛЬНОЕ СОВПАДЕНИЕ [{'/'.join(tg)}]</b> — перекрытие имбаланса/зеркального уровня!" if tg else "✅ Старших имбалансов выше нет — зона чистая")
     return "\n  ".join(lns)
 
-def has_bear_fvg(ks,ts_start,obl):
-    sub=[c for c in ks if int(c["time"])>=ts_start] if ts_start else ks
-    for j in range(len(sub)-2):
-        c1l,c3h=float(sub[j]["low"]),float(sub[j+2]["high"])
+def has_bear_fvg(ks,obl):
+    for j in range(len(ks)-2):
+        c1l,c3h=float(ks[j]["low"]),float(ks[j+2]["high"])
         if c1l>c3h and ((c1l-c3h)/c1l)*100>=0.2 and c1l<=obl*1.01:return True
     return False
 
@@ -152,9 +151,11 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if strict and (((hh-pr)/hh)*100<8.0 or pos>0.75):return None
     cut=-4 if strict else -3
     for i in range(len(cs)-gap,max(0,len(cs)-depth),-1):
-        obl,obh=float(cs[i]["close"]),float(cs[i]["open"])
+        o,c=float(cs[i]["open"]),float(cs[i]["close"])
+        obl,obh=min(o,c),max(o,c)
         if obl>=obh or i+2>=len(cs):continue
         if float(cs[i+1]["close"])>=obl and float(cs[i+2]["close"])>=obl:continue
+        if not has_bear_fvg(cs[i:i+6],obl):continue
         seg=cs[i+1:cut]
         if len(seg)<3 or ((obh-min(float(c["low"]) for c in seg))/obh)*100<4.5:continue
         mi=min(range(len(seg)),key=lambda k:float(seg[k]["low"]))
@@ -162,8 +163,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
         max_up=max([hi]+[float(c["high"]) for c in cs[cut:]])
         if max_up>=obl*0.998 and ((max_up-obh)/obh)*100<=5.0 and pr>=obl*0.98:
             st=f"тест OB + свип <b>+{round(((max_up-obh)/obh)*100,1)}%</b>" if max_up>obh else "внутри тела OB"
-            fvg_ok=has_bear_fvg(cs[i:i+6],0,obl)
-            return st,round(max(0.0,((obh-pr)/obh)*100),1),obl,obh,int(cs[i]["time"]),fvg_ok
+            return st,round(max(0.0,((obh-pr)/obh)*100),1),obl,obh
     return None
 
 def check_ob(sym):
@@ -172,21 +172,13 @@ def check_ob(sym):
     cs=sorted(res,key=lambda x:int(x["time"]));pr,hi=float(cs[-1]["close"]),float(cs[-1]["high"])
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=15 else []
-    ob,obtf=(scan_tf(csd,pr,float(csd[-1]["high"]),160,3,False),"1D") if csd else (None,"1D")
-    if not ob:ob,obtf=scan_tf(cs,pr,hi,140,7,True),"4H"
+    ob,obtf=(scan_tf(csd,pr,float(csd[-1]["high"]),50,3,False),"1D") if csd else (None,"1D")
+    if not ob:ob,obtf=scan_tf(cs,pr,hi,60,7,True),"4H"
     if not ob:return None
-    st,pbv,obl,obh,ob_ts,fvg_ok=ob
-    cs1=[]
-    if not fvg_ok:
-        r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":300})
-        cs1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=10 else []
-        if not (cs1 and has_bear_fvg(cs1[:250],ob_ts,obl)):return None
-    ftf,fb="4H",fvg_b(cs,pr)
+    st,pbv,obl,obh=ob;ftf,fb="4H",fvg_b(cs,pr)
     if not fb:
-        if not cs1:
-            r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
-            cs1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=10 else []
-        if cs1:fb=fvg_b(cs1[-45:],pr);ftf="1H" if fb else "4H"
+        r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
+        if r1 and len(r1)>=10:fb=fvg_b(sorted(r1,key=lambda x:int(x["time"])),pr);ftf="1H" if fb else "4H"
     if not fb:return None
     fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs);sc=senior_ctx(sym,csd,obl,obh,pr)
     return {"s":sym,"tf":obtf,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":sc}
