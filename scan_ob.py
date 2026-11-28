@@ -1,4 +1,5 @@
 import os,time,json,urllib.request,urllib.parse
+from operator import itemgetter
 from concurrent.futures import ThreadPoolExecutor
 
 BOT=os.environ["BOT_TOKEN"].strip().strip("<>")
@@ -149,9 +150,11 @@ def senior_ctx(sym,csd,obl,obh,pr):
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":50})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=10 else []
     gw,gd=b_fvgs(csw,pr) if csw else [],b_fvgs(csd,pr) if csd else []
-    abw=[g for g in gw if g>obh*1.015];abd=[g for g in gd if g>obh*1.015];lns=[]
-    if abw:tw0,tw1=max(abw,key=lambda x:x);lns.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(tw0)}–{fmt(tw1)}</code>")
-    if abd:td0,td1=max(abd,key=lambda x:x);lns.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(td0)}–{fmt(td1)}</code>")
+    abw=[(gl,gh) for gl,gh in gw if gh>obh*1.015]
+    abd=[(gl,gh) for gl,gh in gd if gh>obh*1.015]
+    lns=[]
+    if abw:tw0,tw1=max(abw,key=itemgetter(1));lns.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(tw0)}–{fmt(tw1)}</code>")
+    if abd:td0,td1=max(abd,key=itemgetter(1));lns.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(td0)}–{fmt(td1)}</code>")
     if not lns:
         cw=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gw) or (has_mir(csw,obl,obh) if csw else False)
         cd=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gd) or (has_mir(csd,obl,obh) if csd else False)
