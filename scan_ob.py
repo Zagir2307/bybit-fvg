@@ -79,7 +79,6 @@ def vol_1h(sym,cs4):
     if rt>=1.25:return um,f"⚡ 1H объём x{rt} — напор покупателей повышен"
     return um,f"🛡 1H объём x{rt} — напор слабый (пробой маловероятен)"
 def wall_sz(m):return "ОГРОМНАЯ" if m>=10 else ("КРУПНАЯ" if m>=3 else ("СРЕДНЯЯ" if m>=1 else "МЕЛКАЯ"))
-
 def depth_info(sym,ol,oh,pr,cs4):
     cl,tot,wl,ac=sym.replace("-",""),0.0,[],[]
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -142,10 +141,20 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
-    if ((pr-hl)/pr)*100<8.0 or pos<0.08:return None
-    if strict and (((hh-pr)/hh)*100<8.0 or pos>0.75):return None
+    if ((pr-hl)/pr)*100<8.0 or pos<0.70:return None
+    if strict and pos>0.98:return None
     cut=-2 if strict else -3
-    return next(((f"тест OB + свип <b>+{round(((max(hi,float(cs[-2]['high']))-float(cs[i]['high']))/float(cs[i]['high']))*100,1)}%</b>" if max(hi,float(cs[-2]['high']))>float(cs[i]['high']) else "внутри зоны OB",round(max(0.0,((float(cs[i]['high'])-pr)/float(cs[i]['high']))*100),1),float(cs[i]['low']),float(cs[i]['high'])) for i in range(len(cs)-gap,max(0,len(cs)-depth),-1) if float(cs[i]['close'])>float(cs[i]['open']) and float(cs[i]['high'])>float(cs[i]['low']) and i+2<len(cs) and float(cs[i+2]['high'])<float(cs[i]['low']) and len(cs[i+1:cut])>=3 and ((float(cs[i]['high'])-min(float(c['low']) for c in cs[i+1:cut]))/float(cs[i]['high']))*100>=4.5 and (mi:=min(range(len(cs[i+1:cut])),key=lambda k:float(cs[i+1:cut][k]['low'])))>=1 and max(float(c['high']) for c in cs[i+1:cut][mi:])<float(cs[i]['low']) and max(hi,float(cs[-2]['high']))>=float(cs[i]['low']) and ((max(hi,float(cs[-2]['high']))-float(cs[i]['high']))/float(cs[i]['high']))*100<=3.0 and max(0.0,((float(cs[i]['high'])-pr)/float(cs[i]['high']))*100)<=18.0),None)
+    for i in range(len(cs)-gap,max(0,len(cs)-depth),-1):
+        if i+2>=len(cs) or len(cs[i+1:cut])<3 or float(cs[i]['high'])<=float(cs[i]['low']):continue
+        is_gr=float(cs[i]['close'])>float(cs[i]['open'])
+        is_rd=float(cs[i]['close'])<float(cs[i]['open']) and (float(cs[i]['high'])-float(cs[i]['open']))>=(float(cs[i]['high'])-float(cs[i]['low']))*0.2
+        if not (is_gr or is_rd):continue
+        has_red=is_gr and float(cs[i+1]['close'])<float(cs[i+1]['open'])
+        obh=max(float(cs[i]['high']),float(cs[i+1]['high'])) if has_red else float(cs[i]['high'])
+        obl=min(float(cs[i]['low']),float(cs[i+1]['low'])) if has_red else float(cs[i]['low'])
+        sub=cs[i+1:cut]
+        if ((hh-obh)/obh)*100<=2.0 and float(cs[i+2]['high'])<obl and ((obh-min(float(c['low']) for c in sub))/obh)*100>=4.5 and (mi:=min(range(len(sub)),key=lambda k:float(sub[k]['low'])))>=1 and max(float(c['high']) for c in sub[mi:])<obl and max(hi,float(cs[-2]['high']))>=obl and ((max(hi,float(cs[-2]['high']))-obh)/obh)*100<=3.0 and max(0.0,((obh-pr)/obh)*100)<=18.0:
+            return (f"тест OB + свип <b>+{round(((max(hi,float(cs[-2]['high']))-obh)/obh)*100,1)}%</b>" if max(hi,float(cs[-2]['high']))>obh else "внутри зоны OB",round(max(0.0,((obh-pr)/obh)*100),1),obl,obh)
 
 def check_ob(sym):
     res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":160})
