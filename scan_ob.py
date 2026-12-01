@@ -77,21 +77,21 @@ def btc_tag(cs):
     if r>=0.65:return "⚠️ <b>Ходит 1в1 за BTC</b> (опасно, если BTC пойдёт вверх)"
     if r>=0.35:return "⚡ <b>Средне зависит от BTC</b> (смотри на биткоин перед входом)"
     return "✅ <b>Живёт своей жизнью</b> (почти не зависит от BTC)"
-def vol_1h(sym,cs4):
-    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":15})
+
+def vol_1h(s1,cs4):
     qv=lambda c:float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"])
-    if not r1 or len(r1)<6:return qv(cs4[-2])/240.0,"📊 1H объём: нет данных"
-    s1=sorted(r1,key=lambda x:int(x["time"]));cl=s1[:-1];base=cl[:-3] if len(cl)>=6 else cl[:-1]
+    if not s1 or len(s1)<6:return qv(cs4[-2])/240.0,"📊 1H объём: нет данных"
+    cl=s1[:-1];base=cl[:-3] if len(cl)>=6 else cl[:-1]
     ab=max(1.0,sum(qv(c) for c in base)/len(base) if base else 1.0);rec3=cl[-3:];ar=sum(qv(c) for c in rec3)/len(rec3)
     cp=qv(s1[-1])*(60.0/max(5,int((time.time()%3600)/60)))
     bv=[qv(c) for c in rec3+[s1[-1]] if float(c["close"])>float(c["open"])]
-    mb=max(bv)/ab if bv else 0.0;rt=round(max(ar,cp,max(bv) if bv else 0)/ab,2);um=max(ar,ab)/60.0
+    mb=max(bv)/ab if bv else 0.0;rt=round(max(ar,cp,mb*ab)/ab,2);um=max(ar,ab)/60.0
     if rt>=1.8 or mb>=2.0:return um,f"🚨 <b>1H объём x{rt} — ВЫСОКИЙ РИСК ПРОБОЯ OB!</b>"
     if rt>=1.25:return um,f"⚡ 1H объём x{rt} — напор покупателей повышен"
     return um,f"🛡 1H объём x{rt} — напор слабый (пробой маловероятен)"
 def wall_sz(m):return "ОГРОМНАЯ" if m>=10 else ("КРУПНАЯ" if m>=3 else ("СРЕДНЯЯ" if m>=1 else "МЕЛКАЯ"))
 
-def depth_info(sym,ol,oh,pr,cs4):
+def depth_info(sym,ol,oh,pr,cs4,s1):
     cl,tot,wl,ac=sym.replace("-",""),0.0,[],[]
     with ThreadPoolExecutor(max_workers=6) as pool:
         futs={ex:pool.submit(asks_ex,ex,sym,cl) for ex in ("Binance","Bybit","OKX","Bitget","Gate","BingX")}
@@ -100,7 +100,7 @@ def depth_info(sym,ol,oh,pr,cs4):
             if not a:continue
             ac.append(ex);av=sum(u for _,u in a)/len(a);io=[(p,u) for p,u in a if ol*0.998<=p<=oh*1.005]
             if io:zs=sum(u for _,u in io);tot+=zs;wu,wp=max((u,p) for p,u in io);wl.append((wu,wp,wu/av if av>0 else 0,wu/zs if zs>0 else 0,ex))
-    um,v1h=vol_1h(sym,cs4);exl="/".join(ac) or "нет связи"
+    um,v1h=vol_1h(s1,cs4);exl="/".join(ac) or "нет связи"
     if not wl:return f"🧱 В OB стен нет\n  {v1h}\n  🌐 Биржи: {exl}",0.0
     wl.sort(reverse=True);wu,wp,rt,sh,ex=next(iter(wl));em=round(tot/um,1) if um>0 else 0;wm=round(wu/um,1) if um>0 else 0
     et=f"~{em} мин — <b>БЕТОН</b>" if em>=5.0 else (f"~{em} мин" if em>0 else "н/д")
@@ -139,23 +139,38 @@ def senior_ctx(sym,csd,obl,obh,pr):
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":50})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=10 else []
     gw,gd=b_fvgs(csw,pr) if csw else [],b_fvgs(csd,pr) if csd else []
-    abw=[(gl,gh) for gl,gh in gw if gh>obh*1.012];abd=[(gl,gh) for gl,gh in gd if gh>obh*1.012];lns=[]
-    if abw:lo,hi=max(abw,key=lambda x:x);lns.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(lo)}–{fmt(hi)}</code> (возможен протяг до <code>{fmt(hi)}</code>!)")
-    if abd:lo,hi=max(abd,key=lambda x:x);lns.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(lo)}–{fmt(hi)}</code> (возможен протяг до <code>{fmt(hi)}</code>!)")
-    if not lns:
-        cw=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gw) or (has_mir(csw,obl,obh) if csw else False)
-        cd=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gd) or (has_mir(csd,obl,obh) if csd else False)
-        tg=["1W"] if cw else [];tg+=["1D"] if cd else []
-        lns.append(f"🔥 <b>МАКСИМАЛЬНОЕ СОВПАДЕНИЕ [{'/'.join(tg)}]</b> — перекрытие имбаланса/зеркального уровня!" if tg else "✅ Старших имбалансов выше нет — зона чистая")
-    return "\n  ".join(lns)
+    abw=[(gl,gh) for gl,gh in gw if gh>obh*1.012];abd=[(gl,gh) for gl,gh in gd if gh>obh*1.012]
+    cw=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gw) or (has_mir(csw,obl,obh) if csw else False)
+    cd=any(abs(gh-obh)/obh<=0.012 or (gl<=obh<=gh*1.005) for gl,gh in gd) or (has_mir(csd,obl,obh) if csd else False)
+    tg=["1W"] if cw else [];tg+=["1D"] if cd else [];ls=[]
+    if tg:ls.append(f"🔥 <b>МАКСИМАЛЬНОЕ СОВПАДЕНИЕ [{'/'.join(tg)}]</b> — перекрытие имбаланса/зеркального уровня!")
+    if abw:gl,gh=min(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
+    if abd:gl,gh=min(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
+    return "\n  ".join(ls) if ls else "✅ Старших имбалансов выше нет — зона чистая"
 
 def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
+    if sum(1 for c in cs[-6:-1] if float(c["close"])>float(c["open"]))>=4:return None
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if ((pr-hl)/pr)*100<8.0 or pos<0.08:return None
-    cut=-2 if strict else -3
-    return next(((f"тест OB + свип <b>+{round(((max(hi,float(cs[-2]['high']))-float(cs[i]['high']))/float(cs[i]['high']))*100,1)}%</b>" if max(hi,float(cs[-2]['high']))>float(cs[i]['high']) else "внутри зоны OB",round(max(0.0,((float(cs[i]['high'])-pr)/float(cs[i]['high']))*100),1),float(cs[i]['low']),float(cs[i]['high'])) for i in range(len(cs)-gap,max(0,len(cs)-depth),-1) if float(cs[i]['close'])!=float(cs[i]['open']) and float(cs[i]['high'])>float(cs[i]['low']) and i+2<len(cs) and float(cs[i+2]['high'])<float(cs[i]['low']) and len(cs[i+1:cut])>=3 and ((float(cs[i]['high'])-min(float(c['low']) for c in cs[i+1:cut]))/float(cs[i]['high']))*100>=4.5 and (mi:=min(range(len(cs[i+1:cut])),key=lambda k:float(cs[i+1:cut][k]['low'])))>=1 and max(float(c['high']) for c in cs[i+1:cut][mi:])<float(cs[i]['low']) and max(hi,float(cs[-2]['high']))>=float(cs[i]['low']) and ((max(hi,float(cs[-2]['high']))-float(cs[i]['high']))/float(cs[i]['high']))*100<=3.0 and max(0.0,((float(cs[i]['high'])-pr)/float(cs[i]['high']))*100)<=18.0),None)
+    cut=-2 if strict else -3;pk=max(hi,float(cs[-2]["high"]))
+    for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
+        if float(cs[i]["close"])==float(cs[i]["open"]) or float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
+        sh=float(cs[i]["high"])
+        if sh<max(float(c["high"]) for c in cs[max(0,i-6):i]):continue
+        if float(cs[i+2]["high"])>=float(cs[i]["low"]) or len(cs[i+1:cut])<3:continue
+        if ((sh-min(float(c["low"]) for c in cs[i+1:cut]))/sh)*100<4.5:continue
+        mi=min(range(len(cs[i+1:cut])),key=lambda k:float(cs[i+1:cut][k]["low"]))
+        if mi<1 or max(float(c["high"]) for c in cs[i+1:cut][mi:])>=sh:continue
+        swp=pk>sh;dist=((sh-pr)/sh)*100
+        if not swp and dist>5.0:continue
+        if swp and (((pk-sh)/sh)*100>3.0 or max(0.0,dist)>18.0):continue
+        lh=max((float(c["high"]) for c in cs[max(0,i-35):max(0,i-6)]),default=0.0)>sh
+        md="📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>"
+        st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((pk-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),1)}%</b>)"
+        return st,round(max(0.0,dist),1),float(cs[i]["low"]),sh,md
+    return None
 
 def check_ob(sym):
     res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":160})
@@ -166,13 +181,13 @@ def check_ob(sym):
     ob,obtf=(scan_tf(csd,pr,float(csd[-1]["high"]),160,3,False),"1D") if csd else (None,"1D")
     if not ob:ob,obtf=scan_tf(cs,pr,hi,140,7,True),"4H"
     if not ob:return None
-    st,pbv,obl,obh=ob;ftf,fb="4H",fvg_b(cs,pr)
-    if not fb:
-        r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
-        if r1 and len(r1)>=10:fb=fvg_b(sorted(r1,key=lambda x:int(x["time"])),pr);ftf="1H" if fb else "4H"
+    st,pbv,obl,obh,md=ob;r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
+    s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else []
+    ftf,fb="4H",fvg_b(cs,pr)
+    if not fb and s1:fb=fvg_b(s1,pr);ftf="1H" if fb else "4H"
     if not fb:return None
-    fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs);sc=senior_ctx(sym,csd,obl,obh,pr)
-    return {"s":sym,"tf":obtf,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":sc,"bt":btc_tag(cs)}
+    fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs,s1)
+    return {"s":sym,"tf":obtf,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":senior_ctx(sym,csd,obl,obh,pr),"bt":btc_tag(cs),"md":md}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=[],""
@@ -193,8 +208,8 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else [])}
     syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1 and not c["symbol"].startswith("NCSK") and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} пар [1D+4H] (объём ≥800k). Сетапов сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} пар [1D+4H] (объём ≥800K). Подходящих структурных хаёв сейчас нет.");return
     res.sort(key=lambda x:x["vol"],reverse=True)
-    tg("\n".join([f"🐻 <b>1D/4H Bearish OB + нижний FVG</b> (проверено {len(syms)} пар, объём ≥800k):\n"]+[f"• <b>{r['s'].replace('-','')} [{r['tf']}]</b> — {r['st']}, откат {r['pb']}%\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    tg("\n".join([f"🐻 <b>1D/4H Bearish OB + Структурный хай</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s'].replace('-','')} [{r['tf']}]</b> — {r['st']}, откат {r['pb']}%\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
