@@ -111,7 +111,8 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
         time.sleep(10);rem=sum(u for p,u in asks_ex(ex,sym,cl) if abs(p-wp)/wp<=0.002);pct=int(rem/wu*100)
         if rem>=wu*0.6:
             pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx)>1 else "🧱 <b>СТЕНА"
-            return f"{pf} [{el}] ✅ ({pct}% стоит)!</b>\n  📍 Цена: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}\n  🛡 Ликвидность в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
+            st_lbl=f"усилили до {pct}%" if pct>100 else f"{pct}% стоит"
+            return f"{pf} [{el}] ✅ ({st_lbl})!</b>\n  📍 Цена: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}\n  🛡 Ликвидность в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
         return f"⚠️ <b>СПУФ [{ex}] (сняли, осталось {pct}%)!</b>\n  📍 Была: <code>{fmt(wp)}</code> (${int(wu):,})\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Ликвидность в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
 def tf_bearish(cs,entry):
@@ -126,29 +127,33 @@ def find_supply(cs,pr,lookback=90):
     best=None
     for i in range(len(cs)-5,max(6,len(cs)-lookback),-1):
         o,c,h,l=float(cs[i]["open"]),float(cs[i]["close"]),float(cs[i]["high"]),float(cs[i]["low"])
-        # Ищем свечу базы (зелёную или доджи) перед резким падением вниз
         if c<o*0.996:continue
-        imp_low=min(float(x["low"]) for x in cs[i+1:min(len(cs),i+5)])
+        imp_end=min(len(cs),i+5)
+        imp_low=min(float(x["low"]) for x in cs[i+1:imp_end])
         drop_pct=((h-imp_low)/h)*100
-        if drop_pct<2.2:continue # Должен быть сильный импульс вниз от зоны
+        if drop_pct<2.2:continue
         zone_low=min(o,l) if (h-min(o,l))/h<=0.018 else o
         zone_high=h
-        if (zone_high-zone_low)/zone_low>0.022:continue # Зона должна быть компактной (до 2.2%)
-        # Проверяем, что цена ещё НЕ возвращалась в эту зону (зона нетронута)
+        if (zone_high-zone_low)/zone_low>0.022:continue
         after=cs[i+2:]
         if not after or max(float(x["high"]) for x in after)>=zone_low:continue
-        # Проверяем дистанцию от текущей цены до зоны входа (0.25% - 3.5%)
+        later=cs[imp_end:]
+        if later and min(float(x["low"]) for x in later)<imp_low*0.998:continue
         dist_pct=((zone_low-pr)/pr)*100
         if dist_pct<0.25 or dist_pct>3.5:continue
-        # Считаем торговый план: Лимитка на zone_low, Стоп за zone_high + 0.25%, Тейк на ближайший лой
+
+        win_start=max(0,i-25)
+        swing_hi=max(float(x["high"]) for x in cs[win_start:])
+        safe_top=swing_hi if swing_hi<=zone_high*1.03 else zone_high
+
         entry=zone_low
-        sl=zone_high*1.0025
-        tp=min(float(x["low"]) for x in cs[i+1:])
+        sl=safe_top*1.003
+        tp=imp_low
         if tp>=pr*0.985:continue
         risk=sl-entry
         reward=entry-tp
         rrr=round(reward/risk,2) if risk>0 else 0
-        if rrr<2.5:continue # Отсекаем сделки с RRR ниже 2.5
+        if rrr<2.0:continue
         best=(entry,sl,tp,rrr,round(dist_pct,2),round(((sl-entry)/entry)*100,2),round(((entry-tp)/entry)*100,2))
         break
     return best
@@ -169,7 +174,6 @@ def check_supply(sym):
 
     entry,sl,tp,rrr,dist_pct,rk_pct,rw_pct=res
 
-    # Мультитаймфреймовая проверка (15m, 30m, 1h, 4h, 1d)
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":40})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd else []
     r30=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"30m","limit":40})
@@ -181,7 +185,7 @@ def check_supply(sym):
     for name,candles in (("15m",cs15),("30m",cs30),("1h",cs1),("4h",cs4),("1d",csd)):
         if tf_bearish(candles,entry):mtf_list.append(name)
 
-    if len(mtf_list)<3:return None # Нужно подтверждение минимум на 3 из 5 таймфреймов
+    if len(mtf_list)<3:return None
 
     dp,tot=depth_info(sym,entry,sl,pr,cs4,cs1)
     return {
@@ -210,7 +214,7 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else [])}
     syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1 and not c["symbol"].startswith("NCSK") and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_supply,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} пар. Подходящих зон предложения (x3+ TF, RRR >= 2.5) сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} пар. Свежих зон предложения (x3+ TF, RRR >= 2.0) сейчас нет.");return
     res.sort(key=lambda x:(x["mtf"],x["vol"],x["rrr"]),reverse=True)
     header=f"🎯 <b>SHORT от зоны предложения (Supply Zone)</b> [найдено: {len(res)}]:\n"
     cards=[
