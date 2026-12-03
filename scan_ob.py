@@ -122,25 +122,25 @@ def tf_bearish(cs,entry):
     hi_recent=max(float(c["high"]) for c in cs[-20:])
     return (closes[-1]<ema20) or (hi_recent>=entry*0.995 and closes[-1]<hi_recent*0.985)
 
-def find_supply(cs,pr,lookback=90):
+def find_supply(cs,pr,lookback=90,min_drop=1.5):
     if len(cs)<35 or pr<=0:return None
     best=None
-    for i in range(len(cs)-5,max(6,len(cs)-lookback),-1):
+    for i in range(len(cs)-4,max(6,len(cs)-lookback),-1):
         o,c,h,l=float(cs[i]["open"]),float(cs[i]["close"]),float(cs[i]["high"]),float(cs[i]["low"])
-        if c<o*0.996:continue
-        imp_end=min(len(cs),i+5)
+        if c<o*0.993:continue
+        imp_end=min(len(cs),i+6)
         imp_low=min(float(x["low"]) for x in cs[i+1:imp_end])
         drop_pct=((h-imp_low)/h)*100
-        if drop_pct<2.2:continue
-        zone_low=min(o,l) if (h-min(o,l))/h<=0.018 else o
+        if drop_pct<min_drop:continue
+        zone_low=min(o,l) if (h-min(o,l))/h<=0.02 else o
         zone_high=h
-        if (zone_high-zone_low)/zone_low>0.022:continue
+        if (zone_high-zone_low)/zone_low>0.03:continue
         after=cs[i+2:]
-        if not after or max(float(x["high"]) for x in after)>=zone_low:continue
-        later=cs[imp_end:]
-        if later and min(float(x["low"]) for x in later)<imp_low*0.998:continue
+        if not after or max(float(x["high"]) for x in after)>zone_high:continue
+        touches=sum(1 for x in after if float(x["high"])>=zone_low)
+        if touches>1:continue
         dist_pct=((zone_low-pr)/pr)*100
-        if dist_pct<0.25 or dist_pct>3.5:continue
+        if dist_pct<0.15 or dist_pct>4.5:continue
 
         win_start=max(0,i-25)
         swing_hi=max(float(x["high"]) for x in cs[win_start:])
@@ -148,12 +148,12 @@ def find_supply(cs,pr,lookback=90):
 
         entry=zone_low
         sl=safe_top*1.003
-        tp=imp_low
-        if tp>=pr*0.985:continue
+        tp=min(float(x["low"]) for x in cs[i+1:])
+        if tp>=pr*0.988:continue
         risk=sl-entry
         reward=entry-tp
         rrr=round(reward/risk,2) if risk>0 else 0
-        if rrr<2.0:continue
+        if rrr<1.8:continue
         best=(entry,sl,tp,rrr,round(dist_pct,2),round(((sl-entry)/entry)*100,2),round(((entry-tp)/entry)*100,2))
         break
     return best
@@ -168,8 +168,8 @@ def check_supply(sym):
     cs1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=35 else []
     if not cs1:return None
 
-    tf,res="1H",find_supply(cs1,pr,85)
-    if not res:tf,res="4H",find_supply(cs4,pr,85)
+    tf,res="1H",find_supply(cs1,pr,85,min_drop=1.4)
+    if not res:tf,res="4H",find_supply(cs4,pr,85,min_drop=2.2)
     if not res:return None
 
     entry,sl,tp,rrr,dist_pct,rk_pct,rw_pct=res
@@ -214,7 +214,7 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else [])}
     syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1 and not c["symbol"].startswith("NCSK") and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_supply,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} пар. Свежих зон предложения (x3+ TF, RRR >= 2.0) сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} пар. Свежих зон предложения (x3+ TF, RRR >= 1.8) сейчас нет.");return
     res.sort(key=lambda x:(x["mtf"],x["vol"],x["rrr"]),reverse=True)
     header=f"🎯 <b>SHORT от зоны предложения (Supply Zone)</b> [найдено: {len(res)}]:\n"
     cards=[
