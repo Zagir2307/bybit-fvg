@@ -90,7 +90,6 @@ def vol_1h(s1,cs4):
     if rt>=1.25:return um,f"⚡ 1H объём x{rt} — напор покупателей повышен"
     return um,f"🛡 1H объём x{rt} — напор слабый (пробой маловероятен)"
 def wall_sz(m):return "ОГРОМНАЯ" if m>=10 else ("КРУПНАЯ" if m>=3 else ("СРЕДНЯЯ" if m>=1 else "МЕЛКАЯ"))
-
 def depth_info(sym,ol,oh,pr,cs4,s1):
     cl,tot,wl,ac=sym.replace("-",""),0.0,[],[]
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -147,11 +146,10 @@ def senior_ctx(sym,csd,obl,obh,pr):
     if abw:gl,gh=min(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     if abd:gl,gh=min(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     return "\n  ".join(ls) if ls else "✅ Старших имбалансов выше нет — зона чистая"
-
 def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
-    if sum(1 for c in cs[-6:-1] if float(c["close"])>float(c["open"]))>=4:return None
+    if sum(1 for c in cs[-6:-1] if float(c["close"])>float(c["open"]))>=5:return None
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if ((pr-hl)/pr)*100<8.0 or pos<0.08:return None
     cut=-2 if strict else -3;pk=max(hi,float(cs[-2]["high"]))
@@ -159,7 +157,8 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
         if float(cs[i]["close"])==float(cs[i]["open"]) or float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
         sh=float(cs[i]["high"])
         if sh<max(float(c["high"]) for c in cs[max(0,i-6):i]):continue
-        if float(cs[i+2]["high"])>=float(cs[i]["low"]) or len(cs[i+1:cut])<3:continue
+        fk=next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
+        if fk is None or len(cs[i+1:cut])<3:continue
         if ((sh-min(float(c["low"]) for c in cs[i+1:cut]))/sh)*100<4.5:continue
         mi=min(range(len(cs[i+1:cut])),key=lambda k:float(cs[i+1:cut][k]["low"]))
         if mi<1 or max(float(c["high"]) for c in cs[i+1:cut][mi:])>=sh:continue
@@ -169,7 +168,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
         lh=max((float(c["high"]) for c in cs[max(0,i-35):max(0,i-6)]),default=0.0)>sh
         md="📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>"
         st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((pk-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),1)}%</b>)"
-        return st,round(max(0.0,dist),1),float(cs[i]["low"]),sh,md
+        return st,round(max(0.0,dist),1),float(cs[fk]["low"]),sh,md
     return None
 
 def check_ob(sym):
