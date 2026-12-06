@@ -146,28 +146,39 @@ def senior_ctx(sym,csd,obl,obh,pr):
     if abw:gl,gh=min(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     if abd:gl,gh=min(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     return "\n  ".join(ls) if ls else "✅ Старших имбалансов выше нет — зона чистая"
+
+def calc_atr(cs,n=20):
+    sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
+    trs=[max(float(sub[k]["high"])-float(sub[k]["low"]),abs(float(sub[k]["high"])-float(sub[k-1]["close"])),abs(float(sub[k]["low"])-float(sub[k-1]["close"]))) for k in range(1,len(sub))]
+    return sum(trs)/len(trs) if trs else 0.0
+
 def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     if sum(1 for c in cs[-6:-1] if float(c["close"])>float(c["open"]))>=5:return None
+    atr=calc_atr(cs)
+    if atr<=0:return None
+    min_drop=atr*2.0
+    max_app=atr*2.8
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
-    if ((pr-hl)/pr)*100<8.0 or pos<0.08:return None
-    cut=-2 if strict else -3;pk=max(hi,float(cs[-2]["high"]))
-    for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
+    if (pr-hl)<min_drop or pos<0.08:return None
+    for i in range(len(cs)-gap,max(4,len(cs)-depth),-1):
         if float(cs[i]["close"])==float(cs[i]["open"]) or float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
         sh=float(cs[i]["high"])
-        if sh<max(float(c["high"]) for c in cs[max(0,i-6):i]):continue
+        if sh<max(float(c["high"]) for c in cs[max(0,i-4):i]):continue
+        if any(float(c["high"])>sh for c in cs[i+1:-1]):continue
+        if any(float(c["high"])>sh and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-25):i],start=max(0,i-25))):continue
         fk=next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
-        if fk is None or len(cs[i+1:cut])<3:continue
-        if ((sh-min(float(c["low"]) for c in cs[i+1:cut]))/sh)*100<4.5:continue
-        mi=min(range(len(cs[i+1:cut])),key=lambda k:float(cs[i+1:cut][k]["low"]))
-        if mi<1 or max(float(c["high"]) for c in cs[i+1:cut][mi:])>=sh:continue
-        swp=pk>sh;dist=((sh-pr)/sh)*100
-        if not swp and dist>5.0:continue
-        if swp and (((pk-sh)/sh)*100>3.0 or max(0.0,dist)>18.0):continue
-        lh=max((float(c["high"]) for c in cs[max(0,i-35):max(0,i-6)]),default=0.0)>sh
+        if fk is None or len(cs[i+1:-1])<3:continue
+        if (sh-min(float(c["low"]) for c in cs[i+1:-1]))<min_drop:continue
+        mi=min(range(len(cs[i+1:-1])),key=lambda k:float(cs[i+1:-1][k]["low"]))
+        if mi<1 or max(float(c["high"]) for c in cs[i+1:-1][mi:])>=sh:continue
+        swp=hi>sh;dist=((sh-pr)/sh)*100
+        if not swp and (sh-pr)>max_app:continue
+        if swp and (((hi-sh)/sh)*100>3.0 or max(0.0,dist)>18.0):continue
+        lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh
         md="📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>"
-        st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((pk-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),1)}%</b>)"
+        st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),1)}%</b>)"
         return st,round(max(0.0,dist),1),float(cs[fk]["low"]),sh,md
     return None
 
@@ -205,7 +216,7 @@ def main():
     cs=gbx("/openApi/swap/v2/quote/contracts")
     if not cs:tg(f"Не удалось получить список фьючерсов BingX.\n<code>{ERR[-1] if ERR else 'пустой ответ'}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else [])}
-    syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1 and not c["symbol"].startswith("NCSK") and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
+    syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1 and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} пар [1D+4H] (объём ≥800K). Подходящих структурных хаёв сейчас нет.");return
     res.sort(key=lambda x:x["vol"],reverse=True)
