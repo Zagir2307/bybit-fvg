@@ -1,4 +1,4 @@
-import os,time,json,urllib.request,urllib.parse
+import os,re,time,json,urllib.request,urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 BOT=os.environ["BOT_TOKEN"].strip().strip("<>")
@@ -14,6 +14,15 @@ OKX,BG,GT,TG=H+"www."+"okx"+".com",H+"api."+"bitget"+".com",H+"api."+"gateio"+".
 fmt=lambda v:f"{v:.8g}"
 ERR,BTC_4H=[],[]
 HDR={"User-Agent":"Mozilla/5.0","Accept":"application/json"}
+TF_PREF=("NCCO","NCSK","NCSI","NCFX","NCET")
+
+def is_tradfi(sym):return any(sym.startswith(p) for p in TF_PREF)
+
+def disp_name(sym):
+    raw=sym.replace("-","")
+    if not is_tradfi(sym):return raw
+    m=re.match(r"^NC(?:CO|SK|SI|FX|ET)([A-Z0-9]+?)2USD",sym)
+    return f"{m.group(1)} [TradFi] ({raw})" if m else f"{raw} [TradFi]"
 
 def fj(u,r=2):
     for i in range(r):
@@ -92,8 +101,9 @@ def vol_1h(s1,cs4):
 def wall_sz(m):return "ОГРОМНАЯ" if m>=10 else ("КРУПНАЯ" if m>=3 else ("СРЕДНЯЯ" if m>=1 else "МЕЛКАЯ"))
 def depth_info(sym,ol,oh,pr,cs4,s1):
     cl,tot,wl,ac=sym.replace("-",""),0.0,[],[]
+    exs=("BingX",) if is_tradfi(sym) else ("Binance","Bybit","OKX","Bitget","Gate","BingX")
     with ThreadPoolExecutor(max_workers=6) as pool:
-        futs={ex:pool.submit(asks_ex,ex,sym,cl) for ex in ("Binance","Bybit","OKX","Bitget","Gate","BingX")}
+        futs={ex:pool.submit(asks_ex,ex,sym,cl) for ex in exs}
         for ex,fut in futs.items():
             a=fut.result()
             if not a:continue
@@ -108,7 +118,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
     if wu>=5000 and (rt>=2.0 or sh>=0.2):
         time.sleep(15);rem=sum(u for p,u in asks_ex(ex,sym,cl) if abs(p-wp)/wp<=0.002);pct=int(rem/wu*100)
         if rem>=wu*0.6:
-            td=cfm(BN,f"/fapi/v1/aggTrades?symbol={cl}&limit=200") if abs(wp-pr)/pr<=0.005 else None
+            td=cfm(BN,f"/fapi/v1/aggTrades?symbol={cl}&limit=200") if not is_tradfi(sym) and abs(wp-pr)/pr<=0.005 else None
             bv=sum(float(t["p"])*float(t["q"]) for t in td if not t.get("m") and abs(float(t["p"])-wp)/wp<=0.002) if isinstance(td,list) else 0
             tr=f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv>=5000 else "";pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx)>1 else "🧱 <b>СТЕНА"
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
@@ -152,7 +162,6 @@ def calc_atr(cs,n=20):
 def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
-    if sum(1 for c in cs[-6:-1] if float(c["close"])>float(c["open"]))>=5:return None
     atr=calc_atr(cs)
     if atr<=0:return None
     min_drop=atr*2.0
@@ -161,19 +170,19 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
     if (pr-hl)<min_drop or pos<0.08:return None
     for i in range(len(cs)-gap,max(4,len(cs)-depth),-1):
         if float(cs[i]["close"])==float(cs[i]["open"]) or float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
-        sh=float(cs[i]["high"])
+        sh=float(cs[i]["high"]);swp=hi>sh
         if sh<max(float(c["high"]) for c in cs[max(0,i-4):i]):continue
         if any(float(c["high"])>sh*1.02 for c in cs[i+1:-1]):continue
-        if any(float(c["high"])>sh*1.02 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-25):i],start=max(0,i-25))):continue
+        if not swp and any(float(c["high"])>sh*1.02 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-25):i],start=max(0,i-25))):continue
         fk=next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
         if fk is None or len(cs[i+1:-1])<3:continue
         if (sh-min(float(c["low"]) for c in cs[i+1:-1]))<min_drop:continue
         mi=min(range(len(cs[i+1:-1])),key=lambda k:float(cs[i+1:-1][k]["low"]))
         if mi<1 or max(float(c["high"]) for c in cs[i+1:-1][mi:])>sh*1.02:continue
         eqh=any(abs(float(c["high"])-sh)/sh<=0.02 for idx,c in enumerate(cs[max(0,i-35):-1],start=max(0,i-35)) if abs(idx-i)>=3 and float(c["high"])>=sh*0.98)
-        swp=hi>sh;dist=((sh-pr)/sh)*100
+        dist=((sh-pr)/sh)*100
         if not swp and ((sh-pr)>max_app or dist>6.0):continue
-        if swp and (((hi-sh)/sh)*100>3.0 or max(0.0,dist)>18.0):continue
+        if swp and (((hi-sh)/sh)*100>3.5 or max(0.0,dist)>18.0):continue
         lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh*1.02
         md="⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else ("📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>")
         st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),1)}%</b>)"
@@ -198,7 +207,7 @@ def check_ob(sym):
     if not fb and s1:fb=fvg_b(s1,pr);ftf="1H" if fb else "4H"
     if not fb:return None
     fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs,s1)
-    return {"s":sym,"tf":obtf,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":senior_ctx(sym,csw,csd,obl,obh,pr),"bt":btc_tag(cs),"md":md}
+    return {"s":disp_name(sym),"tf":obtf,"st":st,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":senior_ctx(sym,csw,csd,obl,obh,pr),"bt":btc_tag(cs),"md":md}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=[],""
@@ -217,10 +226,10 @@ def main():
     cs=gbx("/openApi/swap/v2/quote/contracts")
     if not cs:tg(f"Не удалось получить список фьючерсов BingX.\n<code>{ERR[-1] if ERR else 'пустой ответ'}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else [])}
-    syms=[c["symbol"] for c in cs if c.get("currency")=="USDT" and c.get("status")==1 and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
+    syms=[c["symbol"] for c in cs if c.get("status")==1 and (c.get("currency")=="USDT" or is_tradfi(c["symbol"])) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} пар [1W+1D+4H] (объём ≥800K). Подходящих структурных хаёв сейчас нет.");return
     res.sort(key=lambda x:x["vol"],reverse=True)
-    tg("\n".join([f"🐻 <b>1W/1D/4H Bearish OB + Структурный хай</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s'].replace('-','')} [{r['tf']}]</b> — {r['st']}, откат {r['pb']}%\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    tg("\n".join([f"🐻 <b>1W/1D/4H Bearish OB + Структурный хай</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}, откат {r['pb']}%\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
