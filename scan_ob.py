@@ -190,7 +190,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
     return None
 
 def check_ob(sym):
-    res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":160})
+    res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":350})
     if not res or len(res)<30:return None
     cs=sorted(res,key=lambda x:int(x["time"]));pr,hi=float(cs[-1]["close"]),float(cs[-1]["high"])
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
@@ -199,7 +199,7 @@ def check_ob(sym):
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=15 else []
     ob,obtf=(scan_tf(csw,pr,float(csw[-1]["high"]),70,2,False),"1W") if csw else (None,"1W")
     if not ob and csd:ob,obtf=scan_tf(csd,pr,float(csd[-1]["high"]),160,3,False),"1D"
-    if not ob:ob,obtf=scan_tf(cs,pr,hi,140,7,True),"4H"
+    if not ob:ob,obtf=scan_tf(cs,pr,hi,320,7,True),"4H"
     if not ob:return None
     st,pbv,obl,obh,md=ob;r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
     s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else []
