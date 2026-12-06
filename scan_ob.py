@@ -124,6 +124,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
+
 def fvg_b(cs,pr):
     cl=cs[:-1]
     for j in range(len(cl)-3,max(0,len(cl)-24),-1):
@@ -171,7 +172,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True):
     for i in range(len(cs)-gap,max(4,len(cs)-depth),-1):
         if float(cs[i]["close"])==float(cs[i]["open"]) or float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
         sh=float(cs[i]["high"]);swp=hi>sh
-        if sh<max(float(c["high"]) for c in cs[max(0,i-2):i]):continue
+        if sh<float(cs[i-1]["high"]) or (sh-min(float(c["low"]) for c in cs[:i]))<atr*1.0:continue
         if any(float(c["high"])>sh*1.02 for c in cs[i+1:-2]):continue
         if not swp and any(float(c["high"])>sh*1.02 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-25):i],start=max(0,i-25))):continue
         fk=next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
@@ -233,3 +234,4 @@ def main():
     tg("\n".join([f"🐻 <b>1W/1D/4H Bearish OB + Структурный хай</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}, откат {r['pb']}%\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
+
