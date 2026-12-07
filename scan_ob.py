@@ -14,15 +14,10 @@ OKX,BG,GT,TG=H+"www."+"okx"+".com",H+"api."+"bitget"+".com",H+"api."+"gateio"+".
 fmt=lambda v:f"{v:.8g}"
 ERR,BTC_4H=list(),list()
 HDR={"User-Agent":"Mozilla/5.0","Accept":"application/json"}
-TF_PREF=("NCCO","NCSK","NCSI","NCFX","NCET")
 
-def is_tradfi(sym):return any(sym.startswith(p) for p in TF_PREF)
+def is_tradfi(sym):return False
 
-def disp_name(sym):
-    raw=sym.replace("-","")
-    if not is_tradfi(sym):return raw
-    m=re.match(r"^NC(?:CO|SK|SI|FX|ET)([A-Z0-9]+?)2USD",sym)
-    return f"{m.group(1)} [TradFi] ({raw})" if m else f"{raw} [TradFi]"
+def disp_name(sym):return sym.replace("-","")
 
 def fj(u,r=2):
     for i in range(r):
@@ -102,7 +97,7 @@ def wall_sz(m):return "ОГРОМНАЯ" if m>=10 else ("КРУПНАЯ" if m>=3
 
 def depth_info(sym,ol,oh,pr,cs4,s1):
     cl,tot,wl,ac=sym.replace("-",""),0.0,list(),list()
-    exs=("BingX",) if is_tradfi(sym) else ("Binance","Bybit","OKX","Bitget","Gate","BingX")
+    exs=("Binance","Bybit","OKX","Bitget","Gate","BingX")
     with ThreadPoolExecutor(max_workers=6) as pool:
         futs={ex:pool.submit(asks_ex,ex,sym,cl) for ex in exs}
         for ex,fut in futs.items():
@@ -119,7 +114,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
     if wu>=5000 and (rt>=2.0 or sh>=0.2):
         time.sleep(15);rem=sum(u for p,u in asks_ex(ex,sym,cl) if abs(p-wp)/wp<=0.002);pct=int(rem/wu*100)
         if rem>=wu*0.6:
-            td=cfm(BN,f"/fapi/v1/aggTrades?symbol={cl}&limit=200") if not is_tradfi(sym) and abs(wp-pr)/pr<=0.005 else None
+            td=cfm(BN,f"/fapi/v1/aggTrades?symbol={cl}&limit=200") if abs(wp-pr)/pr<=0.005 else None
             bv=sum(float(t["p"])*float(t["q"]) for t in td if not t.get("m") and abs(float(t["p"])-wp)/wp<=0.002) if isinstance(td,list) else 0
             tr=f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv>=5000 else "";pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx)>1 else "🧱 <b>СТЕНА"
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
@@ -229,10 +224,10 @@ def main():
     cs=gbx("/openApi/swap/v2/quote/contracts")
     if not cs:err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ";tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
-    syms=[c["symbol"] for c in cs if c.get("status")==1 and (c.get("currency")=="USDT" or is_tradfi(c["symbol"])) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
+    syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} пар [1W+1D+4H] (объём ≥800K). Подходящих структурных хаёв сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} крипто-пар [1W+1D+4H] (объём ≥800K). Подходящих структурных хаёв сейчас нет.");return
     res.sort(key=lambda x:x["vol"],reverse=True)
-    tg("\n".join([f"🐻 <b>1W/1D/4H Bearish OB + Структурный хай</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    tg("\n".join([f"🐻 <b>[КРИПТА] 1W/1D/4H Bearish OB + Структурный хай</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
