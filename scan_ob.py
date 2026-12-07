@@ -170,7 +170,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if (pr-hl)<min_drop or pos<0.08:return None
     for i in range(len(cs)-gap,max(3,len(cs)-depth),-1):
         if float(cs[i]["close"])==float(cs[i]["open"]) or float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
-        sh=float(cs[i]["high"]);swp=hi>sh;is_fvg=sh<float(cs[i-1]["high"])
+        sh=float(cs[i]["high"]);swp=hi>sh;is_fvg=(not strict) and sh<float(cs[i-1]["high"])
         if not is_fvg and strict and (sh-min(float(c["low"]) for c in cs[:i]))<atr*1.0:continue
         if any(float(c["high"])>sh*1.02 for c in cs[i+1:-2]):continue
         if not swp and not is_fvg and any(float(c["high"])>sh*1.02 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-25):i],start=max(0,i-25))):continue
