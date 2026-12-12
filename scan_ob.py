@@ -279,7 +279,7 @@ def check_ob(sym):
     fl,fh=fb;dp,tot=depth_info(sym,obl,obh,pr,cs,s1)
     atrw=calc_atr(csw) if csw else 0.0
     atrd=calc_atr(csd) if csd else 0.0
-    return {"s":disp_name(sym),"tf":obtf,"st":st,"swp":sc_val,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":senior_ctx(csw,csd,obl,obh,pr,atrw,atrd),"md":md}
+    return {"s":disp_name(sym),"tf":obtf,"st":st,"swp":sc_val,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":senior_ctx(csw,csd,obl,obh,pr,atrw,atrd),"bt":btc_tag(cs),"md":md}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=list(),""
