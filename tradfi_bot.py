@@ -133,17 +133,23 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         mi=min(range(len(mid)),key=lambda k:float(mid[k]["low"]))
         body_lo=min(float(cs[i]["open"]),float(cs[i]["close"]))
         candle_lo=float(cs[i]["low"])
-        obl_v=max(float(cs[i+1]["high"]),body_lo) if is_fvg else (body_lo if (sh-candle_lo)>atr*1.3 else candle_lo)
+        obl_v=max(float(cs[i+1]["high"]),body_lo) if is_fvg else (body_lo if (sh-candle_lo)>atr*1.2 else candle_lo)
         if obl_v>=sh:obl_v=sh-atr*0.2
+        if (sh-obl_v)>atr*1.8:continue
         if any(float(c["high"])>=obl_v for c in mid[mi+1:]):continue
-        eqh_list=[float(c["high"]) for idx,c in enumerate(cs[max(0,i-40):i],start=max(0,i-40)) if abs(idx-i)>=3 and abs(float(c["high"])-sh)<=atr*0.4]
+        eqh_list=[]
+        for idx in range(max(1,i-40),i-2):
+            ch_val=float(cs[idx]["high"])
+            if abs(ch_val-sh)<=atr*0.4 and ch_val>=float(cs[idx-1]["high"]) and ch_val>=float(cs[idx+1]["high"]):
+                if not any(float(x["high"])>ch_val for x in cs[idx+1:i]):
+                    eqh_list.append(ch_val)
         eqh=len(eqh_list)>0
         top_liq=max([sh]+eqh_list)
         if pr>top_liq:continue
         swp=hi>top_liq
         dist=((top_liq-pr)/top_liq)*100
-        if not swp and (obl_v-pr)>atr*0.7:continue
-        if swp and ((hi-top_liq)>atr*1.5 or (obl_v-pr)>atr*1.0):continue
+        if not swp and ((top_liq-pr)>atr*1.3 or dist>2.5):continue
+        if swp and ((hi-top_liq)>atr*1.5 or dist>3.5):continue
         lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh+atr*0.5
         if eqh:
             md=f"🧲 <b>ПУЛ ЛИКВИДНОСТИ EQH ({len(eqh_list)+1} хая) + OB</b>"
@@ -185,7 +191,7 @@ def check_ob(sym):
     _,_,obtf,ob=cands[0]
     st,pbv,obl,obh,md,sc_val=ob
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
-    s1=sorted(r1,key=lambda x:int(r1) if False else int(x["time"])) if r1 and len(r1)>=12 else list()
+    s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else list()
     ftf,fb="4H",fvg_b(cs,pr,calc_atr(cs))
     if not fb and s1:fb=fvg_b(s1,pr,calc_atr(s1));ftf="1H" if fb else "4H"
     if not fb:return None
