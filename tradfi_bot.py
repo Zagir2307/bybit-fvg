@@ -135,7 +135,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         candle_lo=float(cs[i]["low"])
         obl_v=max(float(cs[i+1]["high"]),body_lo) if is_fvg else (body_lo if (sh-candle_lo)>atr*1.2 else candle_lo)
         if obl_v>=sh:obl_v=sh-atr*0.2
-        if (sh-obl_v)>atr*1.8:continue
+        if (sh-obl_v)>atr*2.5:continue
         if any(float(c["high"])>=obl_v for c in mid[mi+1:]):continue
         eqh_list=[]
         for idx in range(max(1,i-40),i-2):
@@ -148,8 +148,8 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if pr>top_liq:continue
         swp=hi>top_liq
         dist=((top_liq-pr)/top_liq)*100
-        if not swp and ((top_liq-pr)>atr*1.3 or dist>2.5):continue
-        if swp and ((hi-top_liq)>atr*1.5 or dist>3.5):continue
+        if not swp and ((top_liq-pr)>atr*1.6 or dist>3.5):continue
+        if swp and ((hi-top_liq)>atr*1.8 or dist>4.5):continue
         lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh+atr*0.5
         if eqh:
             md=f"🧲 <b>ПУЛ ЛИКВИДНОСТИ EQH ({len(eqh_list)+1} хая) + OB</b>"
