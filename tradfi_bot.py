@@ -86,6 +86,7 @@ def senior_ctx(csw,csd,obl,obh,pr):
     if abw:gl,gh=min(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     if abd:gl,gh=min(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     return "\n  ".join(ls) if ls else "✅ Старших имбалансов выше нет — зона чистая"
+
 def calc_atr(cs,n=20):
     sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
     if len(sub)<2:return 0.0
@@ -98,7 +99,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if len(cs)<7 or pr<=0:return None
     atr=calc_atr(cs)
     if atr<=0:return None
-    min_drop=atr*1.8 if strict else atr*0.75;max_app=atr*2.8;min_bars=2 if strict else 1
+    min_drop=atr*1.8 if strict else atr*0.75;max_app=atr*1.0;min_bars=2 if strict else 1
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if (pr-hl)<min_drop or pos<0.08:return None
     best=None
@@ -117,8 +118,8 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if max(float(c["high"]) for c in cs[i+1:-2][mi:])>sh*1.015:continue
         eqh=any(abs(float(c["high"])-sh)/sh<=0.015 for idx,c in enumerate(cs[max(0,i-35):-1],start=max(0,i-35)) if abs(idx-i)>=3 and float(c["high"])>=sh*0.985)
         dist=((sh-pr)/sh)*100
-        if not swp and ((sh-pr)>max_app or dist>6.0):continue
-        if swp and (((hi-sh)/sh)*100>4.5 or max(0.0,dist)>18.0):continue
+        if not swp and ((sh-pr)>max_app or dist>1.8):continue
+        if swp and (((hi-sh)/sh)*100>4.5 or max(0.0,dist)>6.0):continue
         lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh*1.015
         md=f"🧲 <b>ПЕРЕКРЫТИЕ FVG + OB [{tf_name}]</b>" if is_fvg else ("⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else ("📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>"))
         obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else float(cs[fk]["low"])
@@ -181,8 +182,9 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and is_tradfi(c["symbol"]) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL or vm.get(c["symbol"],0)==0)]
     res=[r for r in ThreadPoolExecutor(max_workers=14).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} TradFi-активов [1W+1D+4H]. Подходящих структурных хаёв сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} TradFi-активов [1W+1D+4H]. Подходящих структурных хаёв у самой зоны сейчас нет.");return
     res.sort(key=lambda x:(x["swp"],-x["pb"]),reverse=True)
     tg("\n".join([f"🐻 <b>[TradFi / Не-крипта] 1W/1D/4H Bearish OB + Структурный хай</b> (проверено {len(syms)} активов):\n"]+[f"• <b>{esc(r['s'])} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['sc']}\n  {r['vl']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
+
