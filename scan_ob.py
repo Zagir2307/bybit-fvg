@@ -149,7 +149,7 @@ def unmit_highs(ks,obh,max_pct=0.08):
     if not ks or len(ks)<5:return out
     for idx in range(1,len(ks)-1):
         h=float(ks[idx]["high"])
-        if obh*1.01<h<=obh*(1.0+max_pct):
+        if obh*1.003<h<=obh*(1.0+max_pct):
             if h>=max(float(ks[idx-1]["high"]),float(ks[idx+1]["high"])):
                 if not any(float(c["high"])>=h*0.999 for c in ks[idx+1:-1]):out.append(h)
     return out
@@ -178,10 +178,13 @@ def calc_atr(cs,n=20):
     return sum(trs)/len(trs) if trs else 0.0
 
 def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
-    if len(cs)<7 or pr<=0:return None
+    if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0:return None
+    if strict:
+        rec12=cs[-13:-1]
+        if (max(float(c["high"]) for c in rec12)-min(float(c["low"]) for c in rec12))<atr*2.2:return None
     min_drop=atr*2.0 if strict else atr*0.75;max_app=atr*2.8;min_bars=3 if strict else 2
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if (pr-hl)<min_drop or pos<0.08:return None
@@ -202,7 +205,9 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if not swp and not is_fvg and any(float(c["high"])>sh*1.02 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-25):i-2],start=max(0,i-25))):continue
         fk=i if is_fvg else next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
         if fk is None or len(cs[i+1:-2])<min_bars:continue
-        if (sh-min(float(c["low"]) for c in cs[i+1:-2]))<min_drop:continue
+        min_l=min(float(c["low"]) for c in cs[i+1:-2])
+        if (sh-min_l)<min_drop:continue
+        if strict and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
         if (strict and mi<1) or max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.999:continue
         obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else float(cs[fk]["low"])
@@ -234,6 +239,7 @@ def check_ob(sym):
     if not cands:return None
     base=ob4 if ob4 else (obd if obd else obw)
     obh,obl=base["obh"],base["obl"]
+    if unmit_highs(csd,obh,0.03) or unmit_highs(csw,obh,0.03):return None
     synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
     obtf="+".join(synced) if synced else base["tf"]
     extra=list()
