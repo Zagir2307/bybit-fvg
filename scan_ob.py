@@ -182,9 +182,6 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0:return None
-    if strict:
-        rec12=cs[-13:-1]
-        if (max(float(c["high"]) for c in rec12)-min(float(c["low"]) for c in rec12))<atr*2.2:return None
     min_drop=atr*2.0 if strict else atr*0.75;max_app=atr*2.8;min_bars=3 if strict else 2
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if (pr-hl)<min_drop or pos<0.08:return None
@@ -208,6 +205,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         min_l=min(float(c["low"]) for c in cs[i+1:-2])
         if (sh-min_l)<min_drop:continue
         if strict and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
+        if not strict and tf_name=="1D" and (len(cs)-1-i)>5 and ((sh-min_l)/sh)*100<12.0:continue
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
         if (strict and mi<1) or max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.999:continue
         obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else float(cs[fk]["low"])
