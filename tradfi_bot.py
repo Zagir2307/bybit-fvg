@@ -64,12 +64,23 @@ def b_fvgs(ks,pr,atr):
         c1l,c3h=float(ks[j-2]["low"]),float(ks[j]["high"])
         if c1l>c3h:
             mx=max(float(c["high"]) for c in ks[j+1:-1]) if j+1<len(ks)-1 else 0.0
-            if mx<c1l and c1l>=(pr-tol):gs.append((max(c3h,mx),c1l))
+            mid_fvg=c3h+(c1l-c3h)*0.5
+            if mx<mid_fvg and c1l>=(pr-tol):gs.append((max(c3h,mx),c1l))
     return gs
 
 def has_mir(ks,lo,hi,atr):
     tl=max((hi-lo)*0.25,atr*0.3)
     return any((lo-tl)<=v<=(hi+tl) for c in ks[2:-3] for v in (float(c["open"]),float(c["close"])))
+
+def unmit_highs(ks,obh,max_pct=0.04):
+    out=list()
+    if not ks or len(ks)<5:return out
+    for idx in range(1,len(ks)-1):
+        h=float(ks[idx]["high"])
+        if obh*1.0015<h<=obh*(1.0+max_pct):
+            if h>=max(float(ks[idx-1]["high"]),float(ks[idx+1]["high"])):
+                if not any(float(c["high"])>=h*0.9995 for c in ks[idx+1:-1]):out.append(h)
+    return out
 
 def senior_ctx(csw,csd,obl,obh,pr,atrw,atrd):
     gw=b_fvgs(csw,pr,atrw) if csw else list()
@@ -78,10 +89,14 @@ def senior_ctx(csw,csd,obl,obh,pr,atrw,atrd):
     bd=max(atrd*0.3,obh*0.002)
     abw=[(gl,gh) for gl,gh in gw if gl>obh+bw]
     abd=[(gl,gh) for gl,gh in gd if gl>obh+bd]
+    uhw=unmit_highs(csw,obh,0.04)
+    uhd=unmit_highs(csd,obh,0.035)
     cw=any(abs(gh-obh)<=bw or (gl-bw<=obh<=gh+bw) for gl,gh in gw) or (has_mir(csw,obl,obh,atrw) if csw else False)
     cd=any(abs(gh-obh)<=bd or (gl-bd<=obh<=gh+bd) for gl,gh in gd) or (has_mir(csd,obl,obh,atrd) if csd else False)
     tg=["1W"] if cw else list();tg+=["1D"] if cd else list();ls=list()
     if tg:ls.append(f"🔥 <b>МАКСИМАЛЬНОЕ СОВПАДЕНИЕ [{'/'.join(tg)}]</b> — перекрытие имбаланса/зеркального уровня!")
+    if uhw:ls.append(f"⚠️ Неснятый хай [1W] выше: <code>{fmt(min(uhw))}</code> (магнит ликвидности)")
+    if uhd:ls.append(f"⚠️ Неснятый хай [1D] выше: <code>{fmt(min(uhd))}</code> (магнит ликвидности)")
     if abw:gl,gh=min(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     if abd:gl,gh=min(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     return "\n  ".join(ls) if ls else "✅ Старших имбалансов выше нет — зона чистая"
@@ -120,38 +135,38 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if (pr-hl)<min_drop or pos<0.08:return None
     for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
         if float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
-        sh=float(cs[i]["high"]);swp=hi>sh
-        is_fvg=(not strict) and sh<float(cs[i-1]["high"]) and float(cs[i+1]["high"])<float(cs[i-1]["low"])
-        if is_fvg:
-            fvg_top=float(cs[i-1]["low"])
-            if any(float(c["high"])>=fvg_top for c in cs[i+2:-1]):continue
-        else:
-            sw_hi=max(float(cs[i]["high"]),float(cs[i-1]["high"]),float(cs[i-2]["high"]))
-            lb=cs[max(0,i-12):i-2]
-            if len(lb)<3 or sw_hi<=max(float(c["high"]) for c in lb):continue
-            sh=sw_hi;swp=hi>sh
-        if not is_fvg and strict and (sh-min(float(c["low"]) for c in cs[:i-2]))<atr*1.0:continue
-        if any(float(c["high"])>=sh*0.9995 for c in cs[i+1:-2]):continue
-        if not swp and not is_fvg and any(float(c["high"])>sh*1.01 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-25):i-2],start=max(0,i-25))):continue
-        fk=i if is_fvg else next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
-        if fk is None or len(cs[i+1:-2])<min_bars:continue
-        min_l=min(float(c["low"]) for c in cs[i+1:-2])
+        peak_idx=max((i,i-1,i-2),key=lambda idx:float(cs[idx]["high"]))
+        sh=float(cs[peak_idx]["high"])
+        lb=cs[max(0,peak_idx-12):peak_idx]
+        if len(lb)<3 or sh<=max(float(c["high"]) for c in lb):continue
+        if strict and (sh-min(float(c["low"]) for c in cs[:peak_idx]))<atr*1.0:continue
+        mid=cs[peak_idx+1:-2]
+        if len(mid)<min_bars:continue
+        if any(float(c["high"])>=sh*0.9995 for c in mid):continue
+        if unmit_highs(cs[:peak_idx+1],sh,0.025):continue
+        fk=next((k for k in range(peak_idx,min(peak_idx+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
+        if fk is None:continue
+        min_l=min(float(c["low"]) for c in mid)
         if (sh-min_l)<min_drop:continue
-        if strict and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<2.5:continue
-        if not strict and tf_name=="1D" and (len(cs)-1-i)>5 and ((sh-min_l)/sh)*100<3.5:continue
-        mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
-        if (strict and mi<1) or max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.9995:continue
-        obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else float(cs[fk]["low"])
-        if not is_fvg and ((sh-obl_v)/sh)>0.035:obl_v=min(float(cs[i]["open"]),float(cs[i]["close"]))
+        if strict and (len(cs)-1-peak_idx)>18 and ((sh-min_l)/sh)*100<2.5:continue
+        if not strict and tf_name=="1D" and (len(cs)-1-peak_idx)>5 and ((sh-min_l)/sh)*100<3.5:continue
+        mi=min(range(len(mid)),key=lambda k:float(mid[k]["low"]))
+        if (strict and mi<1) or max(float(c["high"]) for c in mid[mi:])>=sh*0.9995:continue
+        post_bars=cs[peak_idx+1+mi:]
+        if len(post_bars)<2:continue
+        real_hi=max(float(c["high"]) for c in post_bars)
+        swp=real_hi>sh
+        obl_v=float(cs[fk]["low"])
+        if ((sh-obl_v)/sh)>0.035:obl_v=min(float(cs[peak_idx]["open"]),float(cs[peak_idx]["close"]))
         retest_lvl=obl_v+(sh-obl_v)*0.75
-        if len(cs[i+1:-2][mi:])>1 and any(float(c["high"])>=retest_lvl for c in cs[i+1:-2][mi+1:]):continue
-        eqh=any(abs(float(c["high"])-sh)/sh<=0.008 for idx,c in enumerate(cs[max(0,i-35):-1],start=max(0,i-35)) if abs(idx-i)>=3 and float(c["high"])>=sh*0.99)
+        if len(mid[mi:])>1 and any(float(c["high"])>=retest_lvl for c in mid[mi+1:]):continue
+        eqh=any(abs(float(c["high"])-sh)/sh<=0.008 for idx,c in enumerate(cs[max(0,peak_idx-35):-1],start=max(0,peak_idx-35)) if abs(idx-peak_idx)>=3 and float(c["high"])>=sh*0.99)
         dist=((sh-pr)/sh)*100
         if not swp and ((sh-pr)>max_app or dist>3.5):continue
-        if swp and (((hi-sh)/sh)*100>2.5 or max(0.0,dist)>8.0):continue
-        lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh*1.01
-        md=f"🧲 <b>ПЕРЕКРЫТИЕ FVG + OB [{tf_name}]</b>" if is_fvg else ("⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else ("📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>"))
-        st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,2)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),2)}%</b>)"
+        if swp and (((real_hi-sh)/sh)*100>2.5 or max(0.0,dist)>8.0):continue
+        lh=max((float(c["high"]) for c in cs[max(0,peak_idx-45):max(0,peak_idx-4)]),default=0.0)>sh*1.01
+        md="⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else ("📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>")
+        st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((real_hi-sh)/sh)*100,2)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),2)}%</b>)"
         score=(2 if swp else 0)+(1 if eqh else 0)
         return st,round(max(0.0,dist),2),obl_v,sh,md,score
     return None
@@ -168,11 +183,11 @@ def check_ob(sym):
     cands=list()
     if csw:
         hiw=max(float(csw[-1]["high"]),float(csw[-2]["high"]))
-        r=scan_tf(csw,pr,hiw,70,2,False,"1W")
+        r=scan_tf(csw,pr,hiw,70,3,False,"1W")
         if r:cands.append((r[5],3,"1W",r))
     if csd:
         hid=max(float(csd[-1]["high"]),float(csd[-2]["high"]))
-        r=scan_tf(csd,pr,hid,160,3,False,"1D")
+        r=scan_tf(csd,pr,hid,160,4,False,"1D")
         if r:cands.append((r[5],2,"1D",r))
     r4=scan_tf(cs,pr,hi,320,7,True,"4H")
     if r4:cands.append((r4[5],1,"4H",r4))
@@ -180,6 +195,7 @@ def check_ob(sym):
     cands.sort(key=lambda x:(x[0],x[1]),reverse=True)
     _,_,obtf,ob=cands[0]
     st,pbv,obl,obh,md,sc_val=ob
+    if unmit_highs(cs,obh,0.02) or unmit_highs(csd,obh,0.02) or unmit_highs(csw,obh,0.02):return None
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
     s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else list()
     ftf,fb="4H",fvg_b(cs,pr,calc_atr(cs))
