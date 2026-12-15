@@ -143,7 +143,6 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         mid=cs[peak_idx+1:-2]
         if len(mid)<min_bars:continue
         if any(float(c["high"])>=sh*0.9995 for c in mid):continue
-        if unmit_highs(cs[:peak_idx+1],sh,0.025):continue
         fk=next((k for k in range(peak_idx,min(peak_idx+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
         if fk is None:continue
         min_l=min(float(c["low"]) for c in mid)
@@ -195,7 +194,7 @@ def check_ob(sym):
     cands.sort(key=lambda x:(x[0],x[1]),reverse=True)
     _,_,obtf,ob=cands[0]
     st,pbv,obl,obh,md,sc_val=ob
-    if unmit_highs(cs,obh,0.02) or unmit_highs(csd,obh,0.02) or unmit_highs(csw,obh,0.02):return None
+    if unmit_highs(csd,obh,0.02) or unmit_highs(csw,obh,0.02):return None
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
     s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else list()
     ftf,fb="4H",fvg_b(cs,pr,calc_atr(cs))
