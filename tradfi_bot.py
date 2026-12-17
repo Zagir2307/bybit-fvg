@@ -31,7 +31,8 @@ def esc(s):
 
 def session_tag():
     wd=datetime.datetime.now(datetime.timezone.utc).weekday()
-    if wd>=5:return "⏸ <b>Выходные</b> (биржи закрыты, торги 24/7 внутри BingX)"
+    if wd>=5:
+        return "⏸ <b>Выходные</b> (биржи закрыты, торги 24/7 внутри BingX)"
     return "🟢 <b>Будни</b> (основная торговая сессия)"
 
 def fj(u,r=2):
@@ -51,21 +52,10 @@ def gbx(p,pr=None):
 def fvg_b(cs,pr,atr):
     cl=cs[:-1]
     min_gap=max(atr*0.18,pr*0.0005) if atr>0 else pr*0.001
-    for j in range(len(cl)-3,max(0,len(cl)-45),-1):
+    for j in range(len(cl)-3,max(0,len(cl)-35),-1):
         c1h,c3l=float(cl[j]["high"]),float(cl[j+2]["low"])
         if c3l>c1h and (c3l-c1h)>=min_gap and min(float(c["low"]) for c in cl[j+3:]+[cs[-1]])>c1h+(c3l-c1h)*0.25 and pr>c3l*0.995:
             return fmt(c1h),fmt(c3l)
-
-def ssl_target(cs,pr,atr):
-    if not cs or len(cs)<8:return None
-    cl=cs[:-1]
-    min_dist=max(atr*0.6,pr*0.002) if atr>0 else pr*0.003
-    for idx in range(len(cl)-2,max(2,len(cl)-60),-1):
-        lo=float(cl[idx]["low"])
-        if lo<(pr-min_dist) and lo<=min(float(cl[idx-1]["low"]),float(cl[idx+1]["low"])):
-            if min(float(c["low"]) for c in cl[idx+1:]+[cs[-1]])>=lo*0.9995:
-                return fmt(lo)
-    return None
 
 def b_fvgs(ks,pr,atr):
     gs=list()
@@ -82,7 +72,7 @@ def has_mir(ks,lo,hi,atr):
     tl=max((hi-lo)*0.25,atr*0.3)
     return any((lo-tl)<=v<=(hi+tl) for c in ks[2:-3] for v in (float(c["open"]),float(c["close"])))
 
-def unmit_highs(ks,obh,max_pct=0.10):
+def unmit_highs(ks,obh,max_pct=0.08):
     out=list()
     if not ks or len(ks)<5:return out
     for idx in range(1,len(ks)-1):
@@ -92,31 +82,25 @@ def unmit_highs(ks,obh,max_pct=0.10):
                 if not any(float(c["high"])>=h*0.9995 for c in ks[idx+1:-1]):out.append(h)
     return out
 
-def is_growing_market(csd):
-    if not csd or len(csd)<25:return False
-    rec_hi=max(float(c["high"]) for c in csd[-10:])
-    prev_hi=max(float(c["high"]) for c in csd[-25:-10])
-    rec_lo=min(float(c["low"]) for c in csd[-10:])
-    prev_lo=min(float(c["low"]) for c in csd[-25:-10])
-    return rec_hi>prev_hi*1.005 and rec_lo>prev_lo*1.005
-
-def senior_ctx(csw,csd,obl,obh,pr,atrw,atrd,idm=None):
+def senior_ctx(csw,csd,obl,obh,pr,atrw,atrd):
     gw=b_fvgs(csw,pr,atrw) if csw else list()
     gd=b_fvgs(csd,pr,atrd) if csd else list()
-    bw=max(atrw*0.3,obh*0.002);bd=max(atrd*0.3,obh*0.002)
-    abw=[(gl,gh) for gl,gh in gw if gl>obh+bw];abd=[(gl,gh) for gl,gh in gd if gl>obh+bd]
-    uhw=unmit_highs(csw,obh,0.06);uhd=unmit_highs(csd,obh,0.05)
+    bw=max(atrw*0.3,obh*0.002)
+    bd=max(atrd*0.3,obh*0.002)
+    abw=[(gl,gh) for gl,gh in gw if gl>obh+bw]
+    abd=[(gl,gh) for gl,gh in gd if gl>obh+bd]
+    uhw=unmit_highs(csw,obh,0.12)
+    uhd=unmit_highs(csd,obh,0.10)
     cw=any(abs(gh-obh)<=bw or (gl-bw<=obh<=gh+bw) for gl,gh in gw) or (has_mir(csw,obl,obh,atrw) if csw else False)
     cd=any(abs(gh-obh)<=bd or (gl-bd<=obh<=gh+bd) for gl,gh in gd) or (has_mir(csd,obl,obh,atrd) if csd else False)
     tg=["1W"] if cw else list();tg+=["1D"] if cd else list();ls=list()
-    if idm:ls.append(f"🧲 <b>Ликвидность перед OB (IDM):</b> <code>{fmt(idm)}</code> (топливо для входа)")
     if tg:ls.append(f"🔥 <b>МАКСИМАЛЬНОЕ СОВПАДЕНИЕ [{'/'.join(tg)}]</b> — перекрытие имбаланса/зеркального уровня!")
-    if uhw:ls.append(f"⚠️ Неснятый хай [1W] выше: <code>{fmt(min(uhw))}</code> (магнит)")
-    if uhd:ls.append(f"⚠️ Неснятый хай [1D] выше: <code>{fmt(min(uhd))}</code> (магнит)")
-    if abw:gl,gh=min(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(gl)}–{fmt(gh)}</code>")
-    if abd:gl,gh=min(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(gl)}–{fmt(gh)}</code>")
-    return "\n  ".join(ls) if ls else "✅ Старших имбалансов выше нет — зона чистая"
-
+    if uhw:ls.append(f"⚠️ Неснятый хай [1W] выше: <code>{fmt(min(uhw))}</code> (магнит ликвидности)")
+    if uhd:ls.append(f"⚠️ Неснятый хай [1D] выше: <code>{fmt(min(uhd))}</code> (магнит ликвидности)")
+    if abw:gl,gh=min(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
+    if abd:gl,gh=min(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
+    bonus=(2 if (cw or cd) else 0)-(1 if (abw or abd) else 0)
+    return ("\n  ".join(ls) if ls else "✅ Старших имбалансов выше нет — зона чистая"),bonus
 def calc_atr(cs,n=20):
     sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
     if len(sub)<2:return 0.0
@@ -124,67 +108,75 @@ def calc_atr(cs,n=20):
     if not trs:return 0.0
     mid=len(trs)//2
     return trs[mid] if len(trs)%2==1 else (trs[mid-1]+trs[mid])/2.0
-def find_idm(cs,peak_idx,mi,sh):
-    sub=cs[peak_idx+1+mi:-2]
-    if len(sub)<3:return None
-    hi_idm=0.0
-    for k in range(1,len(sub)-1):
-        h=float(sub[k]["high"])
-        if h>=max(float(sub[k-1]["high"]),float(sub[k+1]["high"])) and h<sh*0.998:
-            if h>hi_idm:hi_idm=h
-    return hi_idm if hi_idm>0 else None
+
+def is_uptrend(cs,atr):
+    if len(cs)<35 or atr<=0:return False
+    prev_seg=cs[-45:-15] if len(cs)>=45 else cs[:-15]
+    rec_seg=cs[-15:-1]
+    if not prev_seg or not rec_seg:return False
+    lo_old=min(float(c["low"]) for c in prev_seg)
+    lo_new=min(float(c["low"]) for c in rec_seg)
+    hi_old=max(float(c["high"]) for c in prev_seg)
+    max_close_new=max(float(c["close"]) for c in rec_seg)
+    if lo_new>lo_old+atr*0.8 and max_close_new>hi_old:return True
+    return False
+
+def swept_swing_liq(cs,peak_idx,sh,win=20):
+    st=max(1,peak_idx-win)
+    swings=list()
+    for k in range(st,peak_idx-1):
+        h=float(cs[k]["high"])
+        if h>=max(float(cs[k-1]["high"]),float(cs[k+1]["high"])):
+            swings.append(h)
+    return bool(swings) and sh>max(swings)
 
 def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
-    if len(cs)<25 or pr<=0:return None
+    if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>25.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
-    if atr<=0:return None
-    min_drop=atr*1.8 if strict else atr*0.8
-    max_app=atr*3.2
+    if atr<=0 or is_uptrend(cs,atr):return None
+    min_drop=atr*2.0 if strict else atr*0.75
+    max_app=atr*2.8
     min_bars=3 if strict else 2
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs)
-    if (pr-hl)<min_drop or hh<=hl:return None
-    for i in range(len(cs)-gap,max(10,len(cs)-depth),-1):
+    pos=(pr-hl)/(hh-hl) if hh>hl else 0
+    if (pr-hl)<min_drop or pos<0.08:return None
+    for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
         if float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
         peak_idx=max((i,i-1,i-2),key=lambda idx:float(cs[idx]["high"]))
         sh=float(cs[peak_idx]["high"])
-        lb=cs[max(0,peak_idx-18):peak_idx]
-        if len(lb)<4:continue
-        prev_hi=max(float(c["high"]) for c in lb)
-        if sh<=prev_hi:continue
-        if strict and float(cs[peak_idx]["close"])>prev_hi*1.002:continue
-        ob_pos=(sh-hl)/(hh-hl)
-        if strict and (ob_pos<0.50 or ob_pos>0.78):continue
-        if not strict and (ob_pos<0.35 or ob_pos>0.80):continue
-        if unmit_highs(cs,sh,0.12):continue
-        prev_lo_seg=cs[max(0,peak_idx-15):peak_idx]
-        if not prev_lo_seg:continue
-        prev_swing_low=min(float(c["low"]) for c in prev_lo_seg)
-        if (sh-prev_swing_low)<atr*0.8:continue
+        if not swept_swing_liq(cs,peak_idx,sh,20 if strict else 15):continue
+        if unmit_highs(cs[:-1],sh,0.15):continue
+        if strict and (sh-min(float(c["low"]) for c in cs[:peak_idx]))<atr*1.0:continue
         mid=cs[peak_idx+1:-2]
         if len(mid)<min_bars:continue
         if any(float(c["high"])>=sh*0.9995 for c in mid):continue
-        min_l=min(float(c["low"]) for c in mid)
-        if min_l>=prev_swing_low:continue
-        if (sh-min_l)<min_drop:continue
         fk=next((k for k in range(peak_idx,min(peak_idx+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
         if fk is None:continue
+        min_l=min(float(c["low"]) for c in mid)
+        if (sh-min_l)<min_drop:continue
+        if strict and (len(cs)-1-peak_idx)>18 and ((sh-min_l)/sh)*100<2.5:continue
+        if not strict and tf_name=="1D" and (len(cs)-1-peak_idx)>5 and ((sh-min_l)/sh)*100<3.5:continue
         mi=min(range(len(mid)),key=lambda k:float(mid[k]["low"]))
         if (strict and mi<1) or max(float(c["high"]) for c in mid[mi:])>=sh*0.9995:continue
+        post_bars=cs[peak_idx+1+mi:]
+        if len(post_bars)<2:continue
+        real_hi=max(float(c["high"]) for c in post_bars)
+        swp=real_hi>sh
         obl_v=float(cs[fk]["low"])
         if ((sh-obl_v)/sh)>0.035:obl_v=min(float(cs[peak_idx]["open"]),float(cs[peak_idx]["close"]))
-        if len(mid[mi:])>1 and any(float(c["high"])>=obl_v for c in mid[mi+1:]):continue
-        recent_hi=max(float(c["high"]) for c in cs[-2:])
-        swp=recent_hi>sh
+        retest_lvl=obl_v+(sh-obl_v)*0.25
+        if len(mid[mi:])>1 and any(float(c["high"])>=retest_lvl for c in mid[mi+1:]):continue
+        eqh=any(abs(float(c["high"])-sh)/sh<=0.008 for idx,c in enumerate(cs[max(0,peak_idx-35):-1],start=max(0,peak_idx-35)) if abs(idx-peak_idx)>=3 and float(c["high"])>=sh*0.99)
+        lh=max((float(c["high"]) for c in cs[max(0,peak_idx-45):max(0,peak_idx-4)]),default=0.0)>sh*1.01
+        if not (eqh or lh):continue
         dist=((sh-pr)/sh)*100
-        if not swp and ((sh-pr)>max_app or dist>4.0):continue
-        if swp and (((recent_hi-sh)/sh)*100>2.2 or max(0.0,dist)>6.5):continue
-        idm=find_idm(cs,peak_idx,mi,sh)
-        prem_pct=int(round(ob_pos*100))
-        md=f"📉 <b>ПАДАЮЩИЙ РЫНОК LH + BOS OB</b> (Premium {prem_pct}%)"
-        st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((recent_hi-sh)/sh)*100,2)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),2)}%</b>)"
-        score=(3 if swp else 0)+(2 if idm else 0)
-        return st,round(max(0.0,dist),2),obl_v,sh,md,score,idm
+        if not swp and ((sh-pr)>max_app or dist>3.5):continue
+        if swp and (((real_hi-sh)/sh)*100>2.5 or max(0.0,dist)>8.0):continue
+        md="⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else "📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>"
+        st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((real_hi-sh)/sh)*100,2)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),2)}%</b>)"
+        score=(3 if swp else 0)+(1 if eqh else 0)
+        return st,round(max(0.0,dist),2),obl_v,sh,md,score
     return None
 
 def check_ob(sym):
@@ -194,8 +186,8 @@ def check_ob(sym):
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=7 else list()
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
-    csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=25 else list()
-    if csd and is_growing_market(csd):return None
+    csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=7 else list()
+    if csd and is_uptrend(csd,calc_atr(csd)):return None
     cands=list()
     if csw:
         hiw=max(float(csw[-1]["high"]),float(csw[-2]["high"]))
@@ -210,20 +202,18 @@ def check_ob(sym):
     if not cands:return None
     cands.sort(key=lambda x:(x[0],x[1]),reverse=True)
     _,_,obtf,ob=cands[0]
-    st,pbv,obl,obh,md,sc_val,idm=ob
-    if unmit_highs(csd,obh,0.04) or unmit_highs(csw,obh,0.04):return None
+    st,pbv,obl,obh,md,sc_val=ob
+    if unmit_highs(csd,obh,0.10) or unmit_highs(csw,obh,0.10):return None
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
     s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else list()
-    atr4=calc_atr(cs)
-    ftf,fb="4H",fvg_b(cs,pr,atr4)
+    ftf,fb="4H",fvg_b(cs,pr,calc_atr(cs))
     if not fb and s1:fb=fvg_b(s1,pr,calc_atr(s1));ftf="1H" if fb else "4H"
     if not fb:return None
     fl,fh=fb
-    ssl=ssl_target(cs,pr,atr4) or (ssl_target(csd,pr,calc_atr(csd)) if csd else None)
-    ssl_txt=f" | SSL ликв.: <code>{ssl}</code>" if ssl else ""
     atrw=calc_atr(csw) if csw else 0.0
     atrd=calc_atr(csd) if csd else 0.0
-    return {"s":disp_name(sym),"tf":obtf,"st":st,"swp":sc_val,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"ssl":ssl_txt,"pr":fmt(pr),"sc":senior_ctx(csw,csd,obl,obh,pr,atrw,atrd,idm),"md":md}
+    sc_txt,sc_bonus=senior_ctx(csw,csd,obl,obh,pr,atrw,atrd)
+    return {"s":disp_name(sym),"tf":obtf,"st":st,"swp":sc_val+sc_bonus,"pb":pbv,"obl":fmt(obl),"obh":fmt(obh),"ftf":ftf,"fl":fl,"fh":fh,"pr":fmt(pr),"sc":sc_txt,"md":md}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=list(),""
@@ -243,8 +233,9 @@ def main():
     syms=[c["symbol"] for c in cs if c.get("status")==1 and is_tradfi(c["symbol"]) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL or vm.get(c["symbol"],0)==0)]
     res=[r for r in ThreadPoolExecutor(max_workers=14).map(check_ob,syms) if r]
     sess=session_tag()
-    if not res:tg(f"Проверено {len(syms)} TradFi-активов [1W+1D+4H]. Откатов к LH Bearish OB (Premium 50-78%) сейчас нет.\n{sess}");return
+    if not res:tg(f"Проверено {len(syms)} TradFi-активов [1W+1D+4H]. Валидных Bearish OB (1-й тест, LH/EQH) сейчас нет.\n{sess}");return
     res.sort(key=lambda x:(x["swp"],-x["pb"]),reverse=True)
-    tg("\n".join([f"🐻 <b>[TradFi] Падающий рынок: LH Bearish OB (Premium 50-78%)</b>\n{sess} | Проверено {len(syms)} активов:\n"]+[f"• <b>{esc(r['s'])} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | Цели: FVG [{r['ftf']}] <code>{r['fl']}–{r['fh']}</code>{r['ssl']} (цена: <code>{r['pr']}</code>)\n  {r['sc']}\n────────────────────" for r in res]))
+    res=res[:5]
+    tg("\n".join([f"🐻 <b>[TradFi / Не-крипта] Топ-{len(res)} Bearish OB + Ликвидность (1-й тест)</b>\n{sess} | Проверено {len(syms)} активов:\n"]+[f"• <b>{esc(r['s'])} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | FVG цель [{r['ftf']}]: <code>{r['fl']}–{r['fh']}</code> (цена: <code>{r['pr']}</code>)\n  {r['sc']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
