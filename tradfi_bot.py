@@ -92,16 +92,13 @@ def unmit_highs(ks,obh,max_pct=0.10):
                 if not any(float(c["high"])>=h*0.9995 for c in ks[idx+1:-1]):out.append(h)
     return out
 
-def is_weekly_bottom_pump(csw):
-    if not csw or len(csw)<8:return False
-    cur=csw[-1]
-    o,c,h,l=float(cur["open"]),float(cur["close"]),float(cur["high"]),float(cur["low"])
-    if c<=o or h<=l:return False
-    body=c-o;rng=h-l;top_wick=h-c
-    w_low=min(float(x["low"]) for x in csw[-16:])
-    near_bottom=min(l,float(csw[-2]["low"]))<=w_low*1.02
-    strong_close=(body/rng)>=0.65 and (top_wick/rng)<=0.22
-    return near_bottom and strong_close
+def is_growing_market(csd):
+    if not csd or len(csd)<25:return False
+    rec_hi=max(float(c["high"]) for c in csd[-10:])
+    prev_hi=max(float(c["high"]) for c in csd[-25:-10])
+    rec_lo=min(float(c["low"]) for c in csd[-10:])
+    prev_lo=min(float(c["low"]) for c in csd[-25:-10])
+    return rec_hi>prev_hi*1.005 and rec_lo>prev_lo*1.005
 
 def senior_ctx(csw,csd,obl,obh,pr,atrw,atrd,idm=None):
     gw=b_fvgs(csw,pr,atrw) if csw else list()
@@ -127,17 +124,6 @@ def calc_atr(cs,n=20):
     if not trs:return 0.0
     mid=len(trs)//2
     return trs[mid] if len(trs)%2==1 else (trs[mid-1]+trs[mid])/2.0
-def is_uptrend(cs,atr):
-    if len(cs)<35 or atr<=0:return False
-    prev_seg=cs[-40:-15] if len(cs)>=40 else cs[:-15]
-    rec_seg=cs[-15:-1]
-    if not prev_seg or not rec_seg:return False
-    lo_old=min(float(c["low"]) for c in prev_seg)
-    lo_new=min(float(c["low"]) for c in rec_seg)
-    hi_old=max(float(c["high"]) for c in prev_seg)
-    hi_new=max(float(c["high"]) for c in rec_seg)
-    return lo_new>lo_old+atr*1.5 and hi_new>hi_old+atr*1.2
-
 def find_idm(cs,peak_idx,mi,sh):
     sub=cs[peak_idx+1+mi:-2]
     if len(sub)<3:return None
@@ -149,12 +135,12 @@ def find_idm(cs,peak_idx,mi,sh):
     return hi_idm if hi_idm>0 else None
 
 def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
-    if len(cs)<20 or pr<=0:return None
+    if len(cs)<25 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>25.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0:return None
-    min_drop=atr*2.0 if strict else atr*0.8
-    max_app=atr*3.0
+    min_drop=atr*1.8 if strict else atr*0.8
+    max_app=atr*3.2
     min_bars=3 if strict else 2
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs)
     if (pr-hl)<min_drop or hh<=hl:return None
@@ -166,15 +152,15 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if len(lb)<4:continue
         prev_hi=max(float(c["high"]) for c in lb)
         if sh<=prev_hi:continue
-        if strict and float(cs[peak_idx]["close"])>prev_hi*1.0015:continue
+        if strict and float(cs[peak_idx]["close"])>prev_hi*1.002:continue
         ob_pos=(sh-hl)/(hh-hl)
-        if strict and ob_pos<0.50:continue
-        if not strict and ob_pos<0.35:continue
-        if unmit_highs(cs,sh,0.10):continue
+        if strict and (ob_pos<0.50 or ob_pos>0.78):continue
+        if not strict and (ob_pos<0.35 or ob_pos>0.80):continue
+        if unmit_highs(cs,sh,0.12):continue
         prev_lo_seg=cs[max(0,peak_idx-15):peak_idx]
         if not prev_lo_seg:continue
         prev_swing_low=min(float(c["low"]) for c in prev_lo_seg)
-        if (sh-prev_swing_low)<atr*1.0:continue
+        if (sh-prev_swing_low)<atr*0.8:continue
         mid=cs[peak_idx+1:-2]
         if len(mid)<min_bars:continue
         if any(float(c["high"])>=sh*0.9995 for c in mid):continue
@@ -190,16 +176,14 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if len(mid[mi:])>1 and any(float(c["high"])>=obl_v for c in mid[mi+1:]):continue
         recent_hi=max(float(c["high"]) for c in cs[-2:])
         swp=recent_hi>sh
-        eqh=any(abs(float(c["high"])-sh)/sh<=0.008 for idx,c in enumerate(cs[max(0,peak_idx-35):-1],start=max(0,peak_idx-35)) if abs(idx-peak_idx)>=3 and float(c["high"])>=sh*0.99)
         dist=((sh-pr)/sh)*100
-        if not swp and ((sh-pr)>max_app or dist>3.5):continue
-        if swp and (((recent_hi-sh)/sh)*100>2.0 or max(0.0,dist)>6.0):continue
+        if not swp and ((sh-pr)>max_app or dist>4.0):continue
+        if swp and (((recent_hi-sh)/sh)*100>2.2 or max(0.0,dist)>6.5):continue
         idm=find_idm(cs,peak_idx,mi,sh)
         prem_pct=int(round(ob_pos*100))
-        lh=max((float(c["high"]) for c in cs[max(0,peak_idx-45):max(0,peak_idx-4)]),default=0.0)>sh*1.01
-        md=f"⚖️ <b>EQH + BOS OB</b> (Premium {prem_pct}%)" if eqh else (f"📉 <b>LH + BOS OB</b> (Premium {prem_pct}%)" if lh else f"🎯 <b>СВИП + BOS OB</b> (Premium {prem_pct}%)")
+        md=f"📉 <b>ПАДАЮЩИЙ РЫНОК LH + BOS OB</b> (Premium {prem_pct}%)"
         st=f"🔥 <b>СВИП</b> хай <code>{fmt(sh)}</code> (<b>+{round(((recent_hi-sh)/sh)*100,2)}%</b>)" if swp else f"⏳ <b>ПОДХОД</b> к хаю <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),2)}%</b>)"
-        score=(3 if swp else 0)+(2 if idm else 0)+(1 if eqh else 0)
+        score=(3 if swp else 0)+(2 if idm else 0)
         return st,round(max(0.0,dist),2),obl_v,sh,md,score,idm
     return None
 
@@ -209,10 +193,9 @@ def check_ob(sym):
     cs=sorted(res,key=lambda x:int(x["time"]));pr=float(cs[-1]["close"]);hi=max(float(cs[-1]["high"]),float(cs[-2]["high"]))
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=7 else list()
-    if csw and is_weekly_bottom_pump(csw):return None
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
-    csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=7 else list()
-    if csd and is_uptrend(csd,calc_atr(csd)):return None
+    csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=25 else list()
+    if csd and is_growing_market(csd):return None
     cands=list()
     if csw:
         hiw=max(float(csw[-1]["high"]),float(csw[-2]["high"]))
@@ -228,7 +211,7 @@ def check_ob(sym):
     cands.sort(key=lambda x:(x[0],x[1]),reverse=True)
     _,_,obtf,ob=cands[0]
     st,pbv,obl,obh,md,sc_val,idm=ob
-    if unmit_highs(csd,obh,0.03) or unmit_highs(csw,obh,0.03):return None
+    if unmit_highs(csd,obh,0.04) or unmit_highs(csw,obh,0.04):return None
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
     s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else list()
     atr4=calc_atr(cs)
@@ -260,8 +243,8 @@ def main():
     syms=[c["symbol"] for c in cs if c.get("status")==1 and is_tradfi(c["symbol"]) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL or vm.get(c["symbol"],0)==0)]
     res=[r for r in ThreadPoolExecutor(max_workers=14).map(check_ob,syms) if r]
     sess=session_tag()
-    if not res:tg(f"Проверено {len(syms)} TradFi-активов [1W+1D+4H]. Реально рабочих Bearish OB (BOS + Свип + Premium) сейчас нет.\n{sess}");return
+    if not res:tg(f"Проверено {len(syms)} TradFi-активов [1W+1D+4H]. Откатов к LH Bearish OB (Premium 50-78%) сейчас нет.\n{sess}");return
     res.sort(key=lambda x:(x["swp"],-x["pb"]),reverse=True)
-    tg("\n".join([f"🐻 <b>[TradFi] Рабочие Bearish OB (BOS + Свип + Premium)</b>\n{sess} | Проверено {len(syms)} активов:\n"]+[f"• <b>{esc(r['s'])} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | Цели: FVG [{r['ftf']}] <code>{r['fl']}–{r['fh']}</code>{r['ssl']} (цена: <code>{r['pr']}</code>)\n  {r['sc']}\n────────────────────" for r in res]))
+    tg("\n".join([f"🐻 <b>[TradFi] Падающий рынок: LH Bearish OB (Premium 50-78%)</b>\n{sess} | Проверено {len(syms)} активов:\n"]+[f"• <b>{esc(r['s'])} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | Цели: FVG [{r['ftf']}] <code>{r['fl']}–{r['fh']}</code>{r['ssl']} (цена: <code>{r['pr']}</code>)\n  {r['sc']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
