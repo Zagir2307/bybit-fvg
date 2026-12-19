@@ -20,7 +20,7 @@ def disp_name(sym):return sym.replace("-","")
 def fj(u,r=1):
     for i in range(r):
         try:
-            with urllib.request.urlopen(urllib.request.Request(u,headers=HDR),timeout=3.5) as w:return json.loads(w.read().decode())
+            with urllib.request.urlopen(urllib.request.Request(u,headers=HDR),timeout=6.0) as w:return json.loads(w.read().decode())
         except Exception as e:ERR.append(f"{u[:40]} -> {e}");time.sleep(0.15)
 
 def cf(u):
@@ -104,13 +104,13 @@ def get_strict_bias(cs4,csd):
     if len(cs4)<45:return "NONE"
     atr4=calc_atr(cs4)
     if atr4<=0:return "NONE"
-    old4=cs4[-60:-15] if len(cs4)>=60 else cs4[:-15]
-    rec4=cs4[-15:-1]
+    old4=cs4[-80:-22] if len(cs4)>=80 else cs4[:-22]
+    rec4=cs4[-22:-1]
     if not old4 or not rec4:return "NONE"
     hi_o,hi_n=max(float(c["high"]) for c in old4),max(float(c["high"]) for c in rec4)
     lo_o,lo_n=min(float(c["low"]) for c in old4),min(float(c["low"]) for c in rec4)
-    down4=(hi_n<hi_o-atr4*0.35) and (lo_n<lo_o-atr4*0.25)
-    up4=(hi_n>hi_o+atr4*0.35) and (lo_n>lo_o+atr4*0.25)
+    down4=(hi_n<hi_o-atr4*0.25) and (lo_n<lo_o-atr4*0.20)
+    up4=(hi_n>hi_o+atr4*0.25) and (lo_n>lo_o+atr4*0.20)
     if down4==up4:return "NONE"
     bias="SHORT" if down4 else "LONG"
 
@@ -125,7 +125,7 @@ def get_strict_bias(cs4,csd):
                 if bias=="LONG" and d_dn:return "NONE"
     return bias
 
-def find_zones(cs,pr,tf_name,bias,depth=110):
+def find_zones(cs,pr,tf_name,bias,depth=180):
     out=list()
     if bias not in ("SHORT","LONG") or len(cs)<25 or pr<=0:return out
     atr=calc_atr(cs)
@@ -144,15 +144,15 @@ def find_zones(cs,pr,tf_name,bias,depth=110):
             if is_bear_fvg or is_bear_ob:
                 zh=float(cs[i-1]["low"]) if is_bear_fvg else sw_hi
                 zl=float(cs[i+1]["high"]) if is_bear_fvg else min(o,cl)
-                if zh>zl and (zh-zl)/zh<=0.055:
+                if zh>zl and (zh-zl)/zh<=0.06:
                     fut=cs[i+2:] if is_bear_fvg else cs[i+1:]
-                    if len(fut)<3:continue
+                    if len(fut)<2:continue
                     if any(max(float(c["open"]),float(c["close"]))>zh for c in fut):continue
-                    if len(fut)>2 and any(float(c["high"])>zh*1.003 for c in fut[:-2]):continue
+                    if len(fut)>2 and any(float(c["high"])>zh*1.008 for c in fut[:-2]):continue
                     min_after=min(float(c["low"]) for c in fut[:-1])
-                    if (zh-min_after)>=atr*1.2:
+                    if (zh-min_after)>=atr*0.85:
                         dist=((zl-pr)/pr)*100
-                        if -0.3<=dist<=1.6 and pr<=zh*1.002:
+                        if -0.4<=dist<=2.0 and pr<=zh*1.003:
                             out.append({"side":"SHORT","tf":tf_name,"zl":zl,"zh":zh,"idx":i,"dist":round(dist,2),"kind":"FVG" if is_bear_fvg else "OB"})
         elif bias=="LONG":
             is_bull_fvg=l>float(cs[i-1]["low"]) and float(cs[i+1]["low"])>float(cs[i-1]["high"])
@@ -161,15 +161,15 @@ def find_zones(cs,pr,tf_name,bias,depth=110):
             if is_bull_fvg or is_bull_ob:
                 zl=float(cs[i-1]["high"]) if is_bull_fvg else sw_lo
                 zh=float(cs[i+1]["low"]) if is_bull_fvg else max(o,cl)
-                if zh>zl and (zh-zl)/zh<=0.055:
+                if zh>zl and (zh-zl)/zh<=0.06:
                     fut=cs[i+2:] if is_bull_fvg else cs[i+1:]
-                    if len(fut)<3:continue
+                    if len(fut)<2:continue
                     if any(min(float(c["open"]),float(c["close"]))<zl for c in fut):continue
-                    if len(fut)>2 and any(float(c["low"])<zl*0.997 for c in fut[:-2]):continue
+                    if len(fut)>2 and any(float(c["low"])<zl*0.992 for c in fut[:-2]):continue
                     max_after=max(float(c["high"]) for c in fut[:-1])
-                    if (max_after-zl)>=atr*1.2:
+                    if (max_after-zl)>=atr*0.85:
                         dist=((pr-zh)/pr)*100
-                        if -0.3<=dist<=1.6 and pr>=zl*0.998:
+                        if -0.4<=dist<=2.0 and pr>=zl*0.997:
                             out.append({"side":"LONG","tf":tf_name,"zl":zl,"zh":zh,"idx":i,"dist":round(dist,2),"kind":"FVG" if is_bull_fvg else "OB"})
     return out
 
@@ -182,11 +182,11 @@ def check_1h_close(s1,zl,zh,side):
     if side=="SHORT":
         if h<zl*0.998 or cl>zh:return False
         wick=h-max(o,cl)
-        return cl<o or (wick/rng)>=0.45
+        return cl<o or (wick/rng)>=0.42
     else:
         if l>zh*1.002 or cl<zl:return False
         wick=min(o,cl)-l
-        return cl>o or (wick/rng)>=0.45
+        return cl>o or (wick/rng)>=0.42
 def calc_ema(vals,period=50):
     if len(vals)<period:return None
     k=2.0/(period+1)
@@ -194,7 +194,7 @@ def calc_ema(vals,period=50):
     for v in vals[period:]:ema=v*k+ema*(1.0-k)
     return ema
 
-def has_nearby_pool(cs,edge,side,pct=0.03):
+def has_nearby_pool(cs,edge,side,pct=0.025):
     if not cs or len(cs)<6:return False
     for idx in range(1,len(cs)-1):
         if side=="SHORT":
@@ -212,30 +212,37 @@ def has_nearby_pool(cs,edge,side,pct=0.03):
 def find_target_by_time(cs,zone_ts,entry_p,side,atr):
     if not cs or len(cs)<10:return None
     cands=list()
+    after=[c for c in cs[:-1] if int(c["time"])>zone_ts]
     for idx in range(2,len(cs)-1):
         if int(cs[idx]["time"])<=zone_ts:continue
         if side=="SHORT":
             l=float(cs[idx]["low"])
-            if l<entry_p-atr*0.7 and l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
+            if l<entry_p-atr*0.5 and l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
                 if not any(float(c["low"])<=l*1.001 for c in cs[idx+1:]):cands.append(l)
         else:
             h=float(cs[idx]["high"])
-            if h>entry_p+atr*0.7 and h>=max(float(cs[idx-1]["high"]),float(cs[idx+1]["high"])):
+            if h>entry_p+atr*0.5 and h>=max(float(cs[idx-1]["high"]),float(cs[idx+1]["high"])):
                 if not any(float(c["high"])>=h*0.999 for c in cs[idx+1:]):cands.append(h)
-    return (max(cands) if side=="SHORT" else min(cands)) if cands else None
+    if cands:return max(cands) if side=="SHORT" else min(cands)
+    if after:
+        if side=="SHORT":
+            mn=min(float(c["low"]) for c in after)
+            return mn if mn<entry_p-atr*0.5 else None
+        else:
+            mx=max(float(c["high"]) for c in after)
+            return mx if mx>entry_p+atr*0.5 else None
+    return None
 
 def check_ob(sym):
     r4=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":200})
     if not r4 or len(r4)<60:return None
     cs4=sorted(r4,key=lambda x:int(x["time"]))
     r_btc4=btc_corr(cs4,BTC_4H)
-    if r_btc4 is None or r_btc4>=0.38:return None
+    if r_btc4 is None or r_btc4>=0.45:return None
 
-    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":180})
+    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":200})
     if not r1 or len(r1)<45:return None
     s1=sorted(r1,key=lambda x:int(x["time"]))
-    r_btc1=btc_corr(s1,BTC_1H)
-    if r_btc1 is None or r_btc1>=0.38:return None
 
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":90})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=25 else list()
@@ -249,27 +256,27 @@ def check_ob(sym):
     closes4=[float(c["close"]) for c in cs4]
     ema50_now=calc_ema(closes4,50)
     if ema50_now is None:return None
-    if bias=="SHORT" and pr>ema50_now*1.015:return None
-    if bias=="LONG" and pr<ema50_now*0.985:return None
+    if bias=="SHORT" and pr>ema50_now*1.025:return None
+    if bias=="LONG" and pr<ema50_now*0.975:return None
 
-    z1=find_zones(s1,pr,"1H",bias,120)
-    z4=find_zones(cs4,pr,"4H",bias,120)
+    z1=find_zones(s1,pr,"1H",bias,180)
+    z4=find_zones(cs4,pr,"4H",bias,150)
     all_z=z1+z4
     if not all_z:return None
 
     r15=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"15m","limit":120})
     s15=sorted(r15,key=lambda x:int(x["time"])) if r15 and len(r15)>=45 else list()
-    z15=find_zones(s15,pr,"15m",bias,90) if s15 else list()
+    z15=find_zones(s15,pr,"15m",bias,100) if s15 else list()
 
     r30=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"30m","limit":120})
     s30=sorted(r30,key=lambda x:int(x["time"])) if r30 and len(r30)>=45 else list()
-    z30=find_zones(s30,pr,"30m",bias,90) if s30 else list()
+    z30=find_zones(s30,pr,"30m",bias,100) if s30 else list()
 
     r2=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"2h","limit":150})
     s2=sorted(r2,key=lambda x:int(x["time"])) if r2 and len(r2)>=45 else list()
-    z2=find_zones(s2,pr,"2H",bias,110) if s2 else list()
+    z2=find_zones(s2,pr,"2H",bias,120) if s2 else list()
 
-    zd=find_zones(csd,pr,"1D",bias,60) if csd else list()
+    zd=find_zones(csd,pr,"1D",bias,70) if csd else list()
 
     c1=s1[-2]
     c0=s1[-1]
@@ -282,14 +289,14 @@ def check_ob(sym):
         if side!=bias:continue
 
         edge=zh if side=="SHORT" else zl
-        if has_nearby_pool(cs4,edge,side,0.03) or (csd and has_nearby_pool(csd,edge,side,0.035)):
+        if has_nearby_pool(cs4,edge,side,0.025) or (csd and has_nearby_pool(csd,edge,side,0.03)):
             continue
 
         confirmed=check_1h_close(s1,zl,zh,side)
         if confirmed:
-            if (float(c1["high"])-float(c1["low"]))>atr1*2.8:confirmed=False
-            if side=="SHORT" and float(c0["high"])>zh*1.003:continue
-            if side=="LONG" and float(c0["low"])<zl*0.997:continue
+            if (float(c1["high"])-float(c1["low"]))>atr1*3.0:confirmed=False
+            if side=="SHORT" and float(c0["high"])>zh*1.004:continue
+            if side=="LONG" and float(c0["low"])<zl*0.996:continue
 
         recent_hi=max(float(c["high"]) for c in s1[-3:])
         recent_lo=min(float(c["low"]) for c in s1[-3:])
@@ -299,17 +306,17 @@ def check_ob(sym):
         kinds={z["kind"]}
         for oz in (z15+z30+z1+z2+z4+zd):
             if oz["side"]==side and oz["tf"] not in tfs:
-                if abs(oz["zh"]-zh)/zh<=0.018 or abs(oz["zl"]-zl)/zl<=0.018:
+                if abs(oz["zh"]-zh)/zh<=0.022 or abs(oz["zl"]-zl)/zl<=0.022:
                     tfs.append(oz["tf"]);kinds.add(oz["kind"])
         if len(kinds)>1:tfs.append("OB+FVG")
 
-        if len(tfs)<4:continue
+        if len(tfs)<2 and not confirmed:continue
 
         entry_p=pr if confirmed else (zl if side=="SHORT" else zh)
         sl_lvl=(max(zh,recent_hi)*1.003) if side=="SHORT" else (min(zl,recent_lo)*0.997)
 
-        if side=="SHORT" and (entry_p>=sl_lvl or entry_p<zl*0.982):continue
-        if side=="LONG" and (entry_p<=sl_lvl or entry_p>zh*1.018):continue
+        if side=="SHORT" and (entry_p>=sl_lvl or entry_p<zl*0.972):continue
+        if side=="LONG" and (entry_p<=sl_lvl or entry_p>zh*1.028):continue
 
         ref_cs=s1 if z["tf"]=="1H" else cs4
         zone_ts=int(ref_cs[z["idx"]]["time"])
@@ -326,12 +333,12 @@ def check_ob(sym):
             sl_pct=round(((entry_p-sl_lvl)/entry_p)*100,2)
             tp_pct=round(((tp_lvl-entry_p)/entry_p)*100,2)
 
-        if sl_pct<0.6 or sl_pct>5.5 or tp_pct<2.0:continue
+        if sl_pct<0.35 or sl_pct>7.0 or tp_pct<1.5:continue
         rr=round(tp_pct/sl_pct,2)
-        if rr<1.6:continue
+        if rr<1.5:continue
 
         score=len(tfs)+(2 if confirmed else 0)+(1 if swept else 0)+(1 if rr>=2.2 else 0)
-        grade="A+" if score>=6 else "A"
+        grade="A+" if score>=6 else ("A" if score>=4 else ("B+" if score>=3 else "B"))
         cand={"side":side,"zl":zl,"zh":zh,"tfs":tfs,"confirmed":confirmed,"swept":swept,"entry":entry_p,"sl":sl_lvl,"sl_pct":sl_pct,"tp":tp_lvl,"tp_pct":tp_pct,"rr":rr,"grade":grade,"score":score,"dist":z["dist"]}
         if best is None or (cand["confirmed"],cand["score"],cand["rr"])>(best["confirmed"],best["score"],best["rr"]):
             best=cand
@@ -346,12 +353,11 @@ def check_ob(sym):
     tfs_str=" + ".join(best["tfs"])
     dp=depth_brief(sym,best["zl"],best["zh"],best["side"])
     fr=fund_tag(sym)
-    corr_max=round(max(r_btc4,r_btc1),2)
 
     card=(
         f"• <b>{disp_name(sym)}</b> | {side_lbl} | <b>Оценка {best['grade']}</b> ({len(best['tfs'])} совп.)\n"
         f"  {st_lbl}\n"
-        f"  🧩 Совпадения: <b>{tfs_str}</b> (макс. корр. BTC: <b>{corr_max}</b>)\n"
+        f"  🧩 Совпадения: <b>{tfs_str}</b> (корр. BTC 4H: <b>{round(r_btc4,2)}</b>)\n"
         f"  📥 <b>Вход:</b> <code>{fmt(best['entry'])}</code> (зона: <code>{fmt(best['zl'])}–{fmt(best['zh'])}</code>)\n"
         f"  🛑 <b>Стоп:</b> <code>{fmt(best['sl'])}</code> (<b>{best['sl_pct']}%</b>)\n"
         f"  🎯 <b>Цель:</b> <code>{fmt(best['tp'])}</code> (<b>{best['tp_pct']}%</b>) | <b>RRR: {best['rr']}</b>\n"
@@ -377,21 +383,19 @@ def main():
     if isinstance(gc,list):GT_MULT={c.get("name",""):float(c.get("quanto_multiplier") or 1) for c in gc if c.get("name")}
     rb4=gbx("/openApi/swap/v3/quote/klines",{"symbol":"BTC-USDT","interval":"4h","limit":40})
     BTC_4H=sorted(rb4,key=lambda x:int(x["time"])) if rb4 else list()
-    rb1=gbx("/openApi/swap/v3/quote/klines",{"symbol":"BTC-USDT","interval":"1h","limit":40})
-    BTC_1H=sorted(rb1,key=lambda x:int(x["time"])) if rb1 else list()
 
     cs=gbx("/openApi/swap/v2/quote/contracts")
     if not cs:err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ";tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
-    res=[r for r in ThreadPoolExecutor(max_workers=20).map(check_ob,syms) if r]
+    res=[r for r in ThreadPoolExecutor(max_workers=10).map(check_ob,syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} пар. Сетапов от 4 совпадений ТФ (тренд 1D+4H, без пулов за стопом) сейчас нет.")
+        tg(f"Проверено {len(syms)} пар. Сетапов по тренду 1D+4H (без пулов за стопом и RRR >= 1.5) сейчас нет.")
         return
 
     res.sort(key=lambda x:(x["confirmed"],x["score"],x["rr"]),reverse=True)
-    top=res[:8]
-    hdr=f"💎 <b>[МУЛЬТИ-ТФ СЕТАПЫ 4+ СОВПАДЕНИЯ • ТРЕНД 1D+4H]</b> (найдено {len(res)}, топ-{len(top)} из {len(syms)}):\n"
+    top=res[:10]
+    hdr=f"⚡ <b>[АВТОНОМНЫЕ СЕТАПЫ • ТРЕНД 1D+4H • БЕЗ ПУЛОВ ЗА СТОПОМ]</b> (найдено {len(res)}, топ-{len(top)} из {len(syms)}):\n"
     tg("\n".join([hdr]+[f"{r['card']}\n────────────────────" for r in top]))
 
 if __name__=="__main__":main()
