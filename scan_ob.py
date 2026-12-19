@@ -146,9 +146,13 @@ def has_mir(ks,lo,hi):
     tl=(hi-lo)*0.25+hi*0.005
     return any((lo-tl)<=v<=(hi+tl) for c in ks[2:-3] for v in (float(c["open"]),float(c["close"])))
 
-def daily_mirror_level(csd,pr):
-    if not csd or len(csd)<25 or pr<=0:return None
-    cl=csd[:-1]
+def mirror_level(ks,pr,tf_name="1D"):
+    min_bars=14 if tf_name=="1W" else 25
+    tol=0.018 if tf_name=="1W" else 0.012
+    drop_req=0.06 if tf_name=="1W" else 0.04
+    dist_max=6.0
+    if not ks or len(ks)<min_bars or pr<=0:return None
+    cl=ks[:-1]
     swings=list()
     for idx in range(2,len(cl)-2):
         l=float(cl[idx]["low"])
@@ -159,22 +163,22 @@ def daily_mirror_level(csd,pr):
         touches=list()
         brk_idx=None
         for k in range(idx,len(cl)):
-            lo_k,cl_k,hi_k=float(cl[k]["low"]),float(cl[k]["close"]),float(cl[k]["high"])
-            if cl_k<lvl*0.985:
+            lo_k,cl_k=float(cl[k]["low"]),float(cl[k]["close"])
+            if cl_k<lvl*(1.0-tol*1.2):
                 brk_idx=k
                 break
-            if abs(lo_k-lvl)/lvl<=0.012 and cl_k>=lvl*0.992:
+            if abs(lo_k-lvl)/lvl<=tol and cl_k>=lvl*(1.0-tol*0.7):
                 if not touches or (k-touches[-1])>=2:
                     touches.append(k)
-        if brk_idx is not None and 2<=len(touches)<=3 and (len(cl)-brk_idx)>=3:
+        if brk_idx is not None and 2<=len(touches)<=3 and (len(cl)-brk_idx)>=2:
             min_after=min(float(c["low"]) for c in cl[brk_idx:])
-            if (lvl-min_after)/lvl>=0.04:
-                if not any(float(c["close"])>lvl*1.012 for c in cl[brk_idx+1:]):
+            if (lvl-min_after)/lvl>=drop_req:
+                if not any(float(c["close"])>lvl*(1.0+tol) for c in cl[brk_idx+1:]):
                     dist=((lvl-pr)/lvl)*100
-                    if -1.5<=dist<=2.5:
+                    if -2.0<=dist<=dist_max:
                         attempt=len(touches)+1
                         if best is None or attempt>best["attempt"]:
-                            best={"lvl":lvl,"attempt":attempt,"dist":round(dist,1)}
+                            best={"lvl":lvl,"attempt":attempt,"dist":round(dist,1),"tf":tf_name}
     return best
 
 def unmit_highs(ks,obh,max_pct=0.03):
@@ -270,13 +274,16 @@ def check_ob(sym):
     ob4=scan_tf(cs,pr,hi,320,7,True,"4H")
     obd=scan_tf(csd,pr,max(float(csd[-1]["high"]),float(csd[-2]["high"])),160,3,False,"1D") if csd else None
     obw=scan_tf(csw,pr,float(csw[-1]["high"]),70,2,False,"1W") if csw else None
-    mir=daily_mirror_level(csd,pr)
+    mir_d=mirror_level(csd,pr,"1D")
+    mir_w=mirror_level(csw,pr,"1W")
+    mir=mir_w if mir_w else mir_d
     cands=[x for x in (ob4,obd,obw) if x]
     if not cands and not mir:return None
+    m_tfs="/".join([m["tf"] for m in (mir_w,mir_d) if m])
     if cands and mir:
-        setup_tag="🔥 <b>СЕТАП: 2 В 1 (ВЕРХНИЙ OB + ДНЕВНОЙ ЗЕРКАЛЬНЫЙ УРОВЕНЬ 1D)</b>"
+        setup_tag=f"🔥 <b>СЕТАП: 2 В 1 (ВЕРХНИЙ OB + ЗЕРКАЛЬНЫЙ УРОВЕНЬ [{m_tfs}])</b>"
     elif mir:
-        setup_tag=f"🪞 <b>СЕТАП: ДНЕВНОЙ ЗЕРКАЛЬНЫЙ УРОВЕНЬ 1D (пробит с {mir['attempt']}-го раза)</b>"
+        setup_tag=f"🪞 <b>СЕТАП: ЗЕРКАЛЬНЫЙ УРОВЕНЬ [{m_tfs}] (пробит с {mir['attempt']}-го раза)</b>"
     else:
         setup_tag="🐻 <b>СЕТАП: ВЕРХНИЙ BEARISH OB</b>"
     if cands:
@@ -286,13 +293,14 @@ def check_ob(sym):
     else:
         lvl=mir["lvl"]
         obl,obh=lvl*0.992,lvl*1.008
-        st_txt=f"🪞 <b>РЕТЕСТ УРОВНЯ [1D]</b> <code>{fmt(lvl)}</code>"
-        md_txt=f"📉 <b>ЗЕРКАЛЬНЫЙ ПРОБОЙ ПОДДЕРЖКИ С {mir['attempt']}-ГО РАЗА</b>"
+        st_txt=f"🪞 <b>РЕТЕСТ УРОВНЯ [{mir['tf']}]</b> <code>{fmt(lvl)}</code> (до уровня <b>{round(max(0.0,mir['dist']),1)}%</b>)"
+        md_txt=f"📉 <b>ЗЕРКАЛЬНЫЙ ПРОБОЙ ПОДДЕРЖКИ [{mir['tf']}] С {mir['attempt']}-ГО РАЗА</b>"
         pb_val=max(0.0,mir["dist"])
     synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
-    obtf="+".join(synced) if synced else (base["tf"] if cands else "1D-MIRROR")
+    obtf="+".join(synced) if synced else (base["tf"] if cands else f"{m_tfs}-MIRROR")
     extra=list()
-    if mir:extra.append(f"🪞 <b>УРОВЕНЬ 1D</b> @ <code>{fmt(mir['lvl'])}</code> (удержал {mir['attempt']-1} раза, пробит на <b>{mir['attempt']}-й раз</b>)")
+    if mir_w:extra.append(f"👑 <b>НЕДЕЛЬНЫЙ ЗЕРКАЛЬНЫЙ УРОВЕНЬ [1W]</b> @ <code>{fmt(mir_w['lvl'])}</code> (удержал {mir_w['attempt']-1} раза, пробит на <b>{mir_w['attempt']}-й раз</b>)")
+    if mir_d:extra.append(f"🪞 <b>ДНЕВНОЙ ЗЕРКАЛЬНЫЙ УРОВЕНЬ [1D]</b> @ <code>{fmt(mir_d['lvl'])}</code> (удержал {mir_d['attempt']-1} раза, пробит на <b>{mir_d['attempt']}-й раз</b>)")
     if len(synced)>1:extra.append(f"🔥 <b>СИНХРОН ТФ [{obtf}]</b> — зона подтверждена на нескольких таймфреймах!")
     uh4=unmit_highs(cs,obh,0.03)
     if uh4:extra.append(f"📍 Хай [4H] в пределах 3% выше: <code>{fmt(min(uh4))}</code>")
@@ -307,7 +315,7 @@ def check_ob(sym):
     if not fb:return None
     tgt=f"FVG цель [{ftf}]: <code>{fb[0]}–{fb[1]}</code>"
     dp,tot=depth_info(sym,obl,obh,pr,cs,s1)
-    return {"s":disp_name(sym),"tf":obtf,"setup":setup_tag,"st":st_txt,"pb":pb_val,"obl":fmt(obl),"obh":fmt(obh),"tgt":tgt,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":senior_ctx(sym,csw,csd,obl,obh,pr,extra),"bt":btc_tag(cs),"md":md_txt,"has_mir":bool(mir),"both":bool(cands and mir)}
+    return {"s":disp_name(sym),"tf":obtf,"setup":setup_tag,"st":st_txt,"pb":pb_val,"obl":fmt(obl),"obh":fmt(obh),"tgt":tgt,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":senior_ctx(sym,csw,csd,obl,obh,pr,extra),"bt":btc_tag(cs),"md":md_txt,"has_w":bool(mir_w),"has_mir":bool(mir),"both":bool(cands and mir)}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=list(),""
@@ -329,8 +337,8 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} крипто-пар [4H+1D+1W] (объём ≥400K). Верхних OB и дневных зеркальных уровней на автономных от BTC монетах сейчас нет.");return
-    res.sort(key=lambda x:(x["both"],x["has_mir"],x["vol"]),reverse=True)
-    tg("\n".join([f"🐻 <b>[КРИПТА] Верхний Bearish OB + Дневные зеркальные уровни (автономные от BTC)</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b>\n  {r['setup']}\n  {r['st']} | {r['md']}\n  Зона: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    if not res:tg(f"Проверено {len(syms)} крипто-пар [4H+1D+1W] (объём ≥400K). Верхних OB и зеркальных уровней 1D/1W на автономных от BTC монетах сейчас нет.");return
+    res.sort(key=lambda x:(x["has_w"],x["both"],x["has_mir"],x["vol"]),reverse=True)
+    tg("\n".join([f"🐻 <b>[КРИПТА] Верхний OB + Зеркальные уровни 1D/1W (автономные от BTC)</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b>\n  {r['setup']}\n  {r['st']} | {r['md']}\n  Зона: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
