@@ -39,9 +39,11 @@ def gbx(p,pr=None):
 def pa(rows,m=1.0):
     out=list()
     for x in rows or list():
-        if isinstance(x,dict):p,q=float(x["p"]),float(x["s"])
-        else:it=iter(x);p,q=float(next(it)),float(next(it))
-        if p>0 and q>0:out.append((p,p*q*m))
+        try:
+            if isinstance(x,dict):p,q=float(x["p"]),float(x["s"])
+            else:it=iter(x);p,q=float(next(it)),float(next(it))
+            if p>0 and q>0:out.append((p,p*q*m))
+        except Exception:continue
     return out
 
 def ob_book(ex,sym,cl,side):
@@ -98,45 +100,77 @@ def calc_atr(cs,n=20):
     trs=[max(float(sub[k]["high"])-float(sub[k]["low"]),abs(float(sub[k]["high"])-float(sub[k-1]["close"])),abs(float(sub[k]["low"])-float(sub[k-1]["close"]))) for k in range(1,len(sub))]
     return sum(trs)/len(trs) if trs else 0.0
 
-def find_zones(cs,pr,tf_name,depth=110):
+def get_strict_bias(cs4,csd):
+    if len(cs4)<45:return "NONE"
+    atr4=calc_atr(cs4)
+    if atr4<=0:return "NONE"
+    old4=cs4[-60:-15] if len(cs4)>=60 else cs4[:-15]
+    rec4=cs4[-15:-1]
+    if not old4 or not rec4:return "NONE"
+    hi_o,hi_n=max(float(c["high"]) for c in old4),max(float(c["high"]) for c in rec4)
+    lo_o,lo_n=min(float(c["low"]) for c in old4),min(float(c["low"]) for c in rec4)
+    down4=(hi_n<hi_o-atr4*0.35) and (lo_n<lo_o-atr4*0.25)
+    up4=(hi_n>hi_o+atr4*0.35) and (lo_n>lo_o+atr4*0.25)
+    if down4==up4:return "NONE"
+    bias="SHORT" if down4 else "LONG"
+
+    if csd and len(csd)>=25:
+        atrd=calc_atr(csd,14)
+        if atrd>0:
+            old_d,rec_d=csd[-25:-7],csd[-7:-1]
+            if old_d and rec_d:
+                d_up=(max(float(c["high"]) for c in rec_d)>max(float(c["high"]) for c in old_d)+atrd*0.3) and (min(float(c["low"]) for c in rec_d)>min(float(c["low"]) for c in old_d)+atrd*0.3)
+                d_dn=(max(float(c["high"]) for c in rec_d)<max(float(c["high"]) for c in old_d)-atrd*0.3) and (min(float(c["low"]) for c in rec_d)<min(float(c["low"]) for c in old_d)-atrd*0.3)
+                if bias=="SHORT" and d_up:return "NONE"
+                if bias=="LONG" and d_dn:return "NONE"
+    return bias
+
+def find_zones(cs,pr,tf_name,bias,depth=110):
     out=list()
-    if len(cs)<25 or pr<=0:return out
+    if bias not in ("SHORT","LONG") or len(cs)<25 or pr<=0:return out
     atr=calc_atr(cs)
     if atr<=0:return out
-    end_idx=len(cs)-2
+    end_idx=len(cs)-3
     start_idx=max(4,len(cs)-depth)
     for i in range(end_idx,start_idx,-1):
-        if i+2>=len(cs):continue
+        if i+3>=len(cs):continue
         o,h,l,cl=float(cs[i]["open"]),float(cs[i]["high"]),float(cs[i]["low"]),float(cs[i]["close"])
         if h<=l:continue
-        is_bear_fvg=h<float(cs[i-1]["high"]) and float(cs[i+1]["high"])<float(cs[i-1]["low"])
-        sw_hi=max(h,float(cs[i-1]["high"]),float(cs[i-2]["high"]))
         lb=cs[max(0,i-7):i-2]
-        is_bear_ob=(len(lb)>=3 and sw_hi>max(float(c["high"]) for c in lb))
-        if is_bear_fvg or is_bear_ob:
-            zh=float(cs[i-1]["low"]) if is_bear_fvg else sw_hi
-            zl=float(cs[i+1]["high"]) if is_bear_fvg else min(o,cl)
-            if zh>zl and (zh-zl)/zh<=0.055:
-                fut=cs[i+2:] if is_bear_fvg else cs[i+1:]
-                if len(fut)>=2 and not any(max(float(c["open"]),float(c["close"]))>zh for c in fut):
-                    min_after=min(float(c["low"]) for c in fut[:-1]) if len(fut)>1 else float(fut[0]["low"])
-                    if (zh-min_after)>=atr*1.1:
+        if bias=="SHORT":
+            is_bear_fvg=h<float(cs[i-1]["high"]) and float(cs[i+1]["high"])<float(cs[i-1]["low"])
+            sw_hi=max(h,float(cs[i-1]["high"]),float(cs[i-2]["high"]))
+            is_bear_ob=(len(lb)>=3 and sw_hi>max(float(c["high"]) for c in lb))
+            if is_bear_fvg or is_bear_ob:
+                zh=float(cs[i-1]["low"]) if is_bear_fvg else sw_hi
+                zl=float(cs[i+1]["high"]) if is_bear_fvg else min(o,cl)
+                if zh>zl and (zh-zl)/zh<=0.055:
+                    fut=cs[i+2:] if is_bear_fvg else cs[i+1:]
+                    if len(fut)<3:continue
+                    if any(max(float(c["open"]),float(c["close"]))>zh for c in fut):continue
+                    if len(fut)>2 and any(float(c["high"])>zh*1.003 for c in fut[:-2]):continue
+                    min_after=min(float(c["low"]) for c in fut[:-1])
+                    if (zh-min_after)>=atr*1.2:
                         dist=((zl-pr)/pr)*100
                         if -0.3<=dist<=1.6 and pr<=zh*1.002:
-                            out.append({"side":"SHORT","tf":tf_name,"zl":zl,"zh":zh,"dist":round(dist,2),"kind":"FVG" if is_bear_fvg else "OB"})
-        is_bull_fvg=l>float(cs[i-1]["low"]) and float(cs[i+1]["low"])>float(cs[i-1]["high"])
-        sw_lo=min(l,float(cs[i-1]["low"]),float(cs[i-2]["low"]))
-        if is_bull_fvg or (len(lb)>=3 and sw_lo<min(float(c["low"]) for c in lb)):
-            zl=float(cs[i-1]["high"]) if is_bull_fvg else sw_lo
-            zh=float(cs[i+1]["low"]) if is_bull_fvg else max(o,cl)
-            if zh>zl and (zh-zl)/zh<=0.055:
-                fut=cs[i+2:] if is_bull_fvg else cs[i+1:]
-                if len(fut)>=2 and not any(min(float(c["open"]),float(c["close"]))<zl for c in fut):
-                    max_after=max(float(c["high"]) for c in fut[:-1]) if len(fut)>1 else float(fut[0]["high"])
-                    if (max_after-zl)>=atr*1.1:
+                            out.append({"side":"SHORT","tf":tf_name,"zl":zl,"zh":zh,"idx":i,"dist":round(dist,2),"kind":"FVG" if is_bear_fvg else "OB"})
+        elif bias=="LONG":
+            is_bull_fvg=l>float(cs[i-1]["low"]) and float(cs[i+1]["low"])>float(cs[i-1]["high"])
+            sw_lo=min(l,float(cs[i-1]["low"]),float(cs[i-2]["low"]))
+            is_bull_ob=(len(lb)>=3 and sw_lo<min(float(c["low"]) for c in lb))
+            if is_bull_fvg or is_bull_ob:
+                zl=float(cs[i-1]["high"]) if is_bull_fvg else sw_lo
+                zh=float(cs[i+1]["low"]) if is_bull_fvg else max(o,cl)
+                if zh>zl and (zh-zl)/zh<=0.055:
+                    fut=cs[i+2:] if is_bull_fvg else cs[i+1:]
+                    if len(fut)<3:continue
+                    if any(min(float(c["open"]),float(c["close"]))<zl for c in fut):continue
+                    if len(fut)>2 and any(float(c["low"])<zl*0.997 for c in fut[:-2]):continue
+                    max_after=max(float(c["high"]) for c in fut[:-1])
+                    if (max_after-zl)>=atr*1.2:
                         dist=((pr-zh)/pr)*100
                         if -0.3<=dist<=1.6 and pr>=zl*0.998:
-                            out.append({"side":"LONG","tf":tf_name,"zl":zl,"zh":zh,"dist":round(dist,2),"kind":"FVG" if is_bull_fvg else "OB"})
+                            out.append({"side":"LONG","tf":tf_name,"zl":zl,"zh":zh,"idx":i,"dist":round(dist,2),"kind":"FVG" if is_bull_fvg else "OB"})
     return out
 
 def check_1h_close(s1,zl,zh,side):
@@ -148,48 +182,52 @@ def check_1h_close(s1,zl,zh,side):
     if side=="SHORT":
         if h<zl*0.998 or cl>zh:return False
         wick=h-max(o,cl)
-        return cl<o or (wick/rng)>=0.42
+        return cl<o or (wick/rng)>=0.45
     else:
         if l>zh*1.002 or cl<zl:return False
         wick=min(o,cl)-l
-        return cl>o or (wick/rng)>=0.42
-def has_nearby_pool(cs,edge,side,pct=0.03):
+        return cl>o or (wick/rng)>=0.45
+
+def calc_ema(vals,period=50):
+    if len(vals)<period:return None
+    k=2.0/(period+1)
+    ema=sum(vals[:period])/period
+    for v in vals[period:]:ema=v*k+ema*(1.0-k)
+    return ema
+
+def has_nearby_pool(cs,edge,side,pct=0.04):
     if not cs or len(cs)<6:return False
     for idx in range(1,len(cs)-1):
         if side=="SHORT":
             h=float(cs[idx]["high"])
             if edge<h<=edge*(1.0+pct):
-                if h>=max(float(cs[idx-1]["high"]),float(cs[idx+1]["high"])):
-                    if not any(float(c["high"])>=h*0.999 for c in cs[idx+1:-1]):return True
+                if h>=float(cs[idx-1]["high"]) and h>=float(cs[idx+1]["high"]):
+                    if not any(float(c["high"])>=h*0.9995 for c in cs[idx+1:]):return True
         else:
             l=float(cs[idx]["low"])
             if edge*(1.0-pct)<=l<edge:
-                if l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
-                    if not any(float(c["low"])<=l*1.001 for c in cs[idx+1:-1]):return True
+                if l<=float(cs[idx-1]["low"]) and l<=float(cs[idx+1]["low"]):
+                    if not any(float(c["low"])<=l*1.0005 for c in cs[idx+1:]):return True
     return False
 
-def find_target(cs,entry_p,side,atr):
+def find_target_by_time(cs,zone_ts,entry_p,side,atr):
     if not cs or len(cs)<10:return None
     cands=list()
-    for idx in range(len(cs)-3,max(2,len(cs)-90),-1):
+    for idx in range(2,len(cs)-1):
+        if int(cs[idx]["time"])<=zone_ts:continue
         if side=="SHORT":
             l=float(cs[idx]["low"])
-            if l<entry_p-atr*0.7 and l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
+            if l<entry_p-atr*0.8 and l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
                 if not any(float(c["low"])<=l*1.001 for c in cs[idx+1:]):cands.append(l)
         else:
             h=float(cs[idx]["high"])
-            if h>entry_p+atr*0.7 and h>=max(float(cs[idx-1]["high"]),float(cs[idx+1]["high"])):
+            if h>entry_p+atr*0.8 and h>=max(float(cs[idx-1]["high"]),float(cs[idx+1]["high"])):
                 if not any(float(c["high"])>=h*0.999 for c in cs[idx+1:]):cands.append(h)
-    if cands:return max(cands) if side=="SHORT" else min(cands)
-    if side=="SHORT":
-        mn=min(float(c["low"]) for c in cs[-60:])
-        return mn if mn<entry_p-atr*0.7 else None
-    mx=max(float(c["high"]) for c in cs[-60:])
-    return mx if mx>entry_p+atr*0.7 else None
+    return (max(cands) if side=="SHORT" else min(cands)) if cands else None
 
 def check_ob(sym):
     r4=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":200})
-    if not r4 or len(r4)<45:return None
+    if not r4 or len(r4)<60:return None
     cs4=sorted(r4,key=lambda x:int(x["time"]))
     r_btc4=btc_corr(cs4,BTC_4H)
     if r_btc4 is None or r_btc4>=0.35:return None
@@ -198,34 +236,73 @@ def check_ob(sym):
     if not r1 or len(r1)<45:return None
     s1=sorted(r1,key=lambda x:int(x["time"]))
     r_btc1=btc_corr(s1,BTC_1H)
-    if r_btc1 is not None and r_btc1>=0.40:return None
+    if r_btc1 is None or r_btc1>=0.35:return None
+
+    rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":90})
+    csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=25 else list()
+
+    bias=get_strict_bias(cs4,csd)
+    if bias=="NONE":return None
 
     pr=float(s1[-1]["close"])
-    z1=find_zones(s1,pr,"1H",120)
-    z4=find_zones(cs4,pr,"4H",120)
+    if pr<=0:return None
+
+    closes4=[float(c["close"]) for c in cs4]
+    ema50_now=calc_ema(closes4,50)
+    ema50_prev=calc_ema(closes4[:-5],50)
+    if ema50_now is None or ema50_prev is None:return None
+    if bias=="SHORT" and (pr>ema50_now*1.008 or ema50_now>=ema50_prev):return None
+    if bias=="LONG" and (pr<ema50_now*0.992 or ema50_now<=ema50_prev):return None
+
+    z1=find_zones(s1,pr,"1H",bias,120)
+    z4=find_zones(cs4,pr,"4H",bias,120)
     all_z=z1+z4
     if not all_z:return None
 
     r15=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"15m","limit":120})
     s15=sorted(r15,key=lambda x:int(x["time"])) if r15 and len(r15)>=45 else list()
-    z15=find_zones(s15,pr,"15m",90) if s15 else list()
+    z15=find_zones(s15,pr,"15m",bias,90) if s15 else list()
+    zd=find_zones(csd,pr,"1D",bias,60) if csd else list()
 
-    rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":90})
-    csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=30 else list()
-    zd=find_zones(csd,pr,"1D",60) if csd else list()
+    c1=s1[-2]
+    c0=s1[-1]
+    atr1=calc_atr(s1)
+    if atr1<=0:return None
+    sig_rng=float(c1["high"])-float(c1["low"])
+    if sig_rng>atr1*2.5:return None
+
+    if s15 and len(s15)>=4:
+        c15_prev=s15[-2]
+        if bias=="SHORT" and pr>float(c15_prev["high"]):return None
+        if bias=="LONG" and pr<float(c15_prev["low"]):return None
 
     best=None
     for z in all_z:
         side,zl,zh=z["side"],z["zl"],z["zh"]
+        if side!=bias:continue
 
         if not check_1h_close(s1,zl,zh,side):continue
 
+        if side=="SHORT":
+            if float(c0["high"])>zh*1.002:continue
+            sig_mid=(float(c1["open"])+float(c1["close"]))/2.0
+            if float(c0["close"])>sig_mid and float(c1["close"])<float(c1["open"]):continue
+        else:
+            if float(c0["low"])<zl*0.998:continue
+            sig_mid=(float(c1["open"])+float(c1["close"]))/2.0
+            if float(c0["close"])<sig_mid and float(c1["close"])>float(c1["open"]):continue
+
+        c4_prev=cs4[-2]
+        if side=="SHORT" and float(c4_prev["close"])>zh:continue
+        if side=="LONG" and float(c4_prev["close"])<zl:continue
+
         edge=zh if side=="SHORT" else zl
-        if has_nearby_pool(cs4,edge,side,0.03) or (csd and has_nearby_pool(csd,edge,side,0.035)):
+        if has_nearby_pool(cs4,edge,side,0.04) or (csd and has_nearby_pool(csd,edge,side,0.045)):
             continue
 
-        c1=s1[-2]
-        swept=(float(c1["high"])>zh) if side=="SHORT" else (float(c1["low"])<zl)
+        recent_hi=max(float(c["high"]) for c in s1[-3:])
+        recent_lo=min(float(c["low"]) for c in s1[-3:])
+        swept=(recent_hi>zh) if side=="SHORT" else (recent_lo<zl)
 
         tfs=[z["tf"]]
         kinds={z["kind"]}
@@ -238,9 +315,17 @@ def check_ob(sym):
         if len(tfs)<3:continue
 
         entry_p=pr
-        sl_lvl=(max(zh,float(c1["high"]))*1.003) if side=="SHORT" else (min(zl,float(c1["low"]))*0.997)
-        atr_ref=calc_atr(s1 if z["tf"]=="1H" else cs4)
-        tp_lvl=find_target(cs4 if z["tf"]=="4H" else s1,entry_p,side,atr_ref)
+        sl_lvl=(max(zh,recent_hi)*1.003) if side=="SHORT" else (min(zl,recent_lo)*0.997)
+
+        if side=="SHORT" and (entry_p>=sl_lvl or entry_p<zl*0.985):continue
+        if side=="LONG" and (entry_p<=sl_lvl or entry_p>zh*1.015):continue
+
+        ref_cs=s1 if z["tf"]=="1H" else cs4
+        zone_ts=int(ref_cs[z["idx"]]["time"])
+        atr_ref=calc_atr(ref_cs)
+        tp_lvl=find_target_by_time(ref_cs,zone_ts,entry_p,side,atr_ref)
+        if not tp_lvl and z["tf"]=="4H":
+            tp_lvl=find_target_by_time(s1,zone_ts,entry_p,side,atr1)
         if not tp_lvl:continue
 
         if side=="SHORT":
@@ -250,7 +335,7 @@ def check_ob(sym):
             sl_pct=round(((entry_p-sl_lvl)/entry_p)*100,2)
             tp_pct=round(((tp_lvl-entry_p)/entry_p)*100,2)
 
-        if sl_pct<=0.15 or sl_pct>5.5 or tp_pct<2.0:continue
+        if sl_pct<0.8 or sl_pct>5.0 or tp_pct<2.5:continue
         rr=round(tp_pct/sl_pct,2)
         if rr<1.8:continue
 
@@ -262,17 +347,17 @@ def check_ob(sym):
 
     if not best:return None
 
-    side_lbl="🔴 <b>ШОРТ</b>" if best["side"]=="SHORT" else "🟢 <b>ЛОНГ</b>"
+    side_lbl="🔴 <b>ШОРТ (по 4H/1D тренду)</b>" if best["side"]=="SHORT" else "🟢 <b>ЛОНГ (по 4H/1D тренду)</b>"
     sw_lbl="💥 <b>СВИП СНЯТ + ОТБОЙ 1H</b>" if best["swept"] else "✅ <b>ЧИСТЫЙ ОТБОЙ 1H (путь за стопом чист)</b>"
     tfs_str=" + ".join(best["tfs"])
     dp=depth_brief(sym,best["zl"],best["zh"],best["side"])
     fr=fund_tag(sym)
-    corr_min=round(min(r_btc4,r_btc1 if r_btc1 is not None else r_btc4),2)
+    corr_max=round(max(r_btc4,r_btc1),2)
 
     card=(
         f"• <b>{disp_name(sym)}</b> | {side_lbl} | <b>Оценка {best['grade']}</b>\n"
         f"  {sw_lbl}\n"
-        f"  🧩 Совпадения: <b>{tfs_str}</b> (корр. BTC: <b>{corr_min}</b>)\n"
+        f"  🧩 Совпадения: <b>{tfs_str}</b> (макс. корр. BTC: <b>{corr_max}</b>)\n"
         f"  📥 <b>Вход:</b> <code>{fmt(best['entry'])}</code> (зона: <code>{fmt(best['zl'])}–{fmt(best['zh'])}</code>)\n"
         f"  🛑 <b>Стоп:</b> <code>{fmt(best['sl'])}</code> (<b>{best['sl_pct']}%</b>)\n"
         f"  🎯 <b>Цель:</b> <code>{fmt(best['tp'])}</code> (<b>{best['tp_pct']}%</b>) | <b>RRR: {best['rr']}</b>\n"
@@ -307,12 +392,12 @@ def main():
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=20).map(check_ob,syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} пар. Идеальных сетапов (Оценка A/A+, отбой 1H, без пулов за стопом) сейчас нет.")
+        tg(f"Проверено {len(syms)} пар. Строгих сетапов A/A+ по 4H/1D тренду (отбой 1H, без пулов за стопом) сейчас нет.")
         return
 
     res.sort(key=lambda x:(x["swept"],x["score"],x["rr"]),reverse=True)
     top=res[:5]
-    hdr=f"💎 <b>[ИДЕАЛЬНЫЕ СЕТАПЫ A/A+ • БЕЗ ПУЛОВ ЗА СТОПОМ]</b> (найдено {len(res)}, топ-{len(top)} из {len(syms)}):\n"
+    hdr=f"💎 <b>[ИДЕАЛЬНЫЕ СЕТАПЫ A/A+ • СТРОГО ПО 4H/1D ТРЕНДУ]</b> (найдено {len(res)}, топ-{len(top)} из {len(syms)}):\n"
     tg("\n".join([hdr]+[f"{r['card']}\n────────────────────" for r in top]))
 
 if __name__=="__main__":main()
