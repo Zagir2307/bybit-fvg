@@ -1,7 +1,7 @@
 name: BingX 4H OB + FVG + Smart OrderBook
 on:
   schedule:
-    - cron: '15 7-17 * * *'
+    - cron: '1 6-19 * * *'
   workflow_dispatch:
 jobs:
   scan_ob:
