@@ -5,7 +5,7 @@ BOT=os.environ["BOT_TOKEN"].strip().strip("<>")
 if BOT.lower().startswith("bot"):BOT=BOT[3:].strip()
 CID=os.environ["CHAT_ID"].strip().strip("<>")
 REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
-MIN_VOL=800000.0
+MIN_VOL=150000.0
 H="https://"
 BX=H+"open-api."+"bingx"+".com"
 BN=[H+f"fapi{i}."+"binance"+".com" for i in ("","1","2","3","4")]
@@ -122,14 +122,14 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
 def find_low_tgt(cs,pr,atr):
     if not cs or len(cs)<10:return None
     cands=list()
-    for idx in range(len(cs)-3,max(2,len(cs)-90),-1):
+    for idx in range(len(cs)-3,max(2,len(cs)-100),-1):
         l=float(cs[idx]["low"])
-        if l<pr-atr*0.8 and l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
+        if l<pr-atr*0.5 and l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
             if not any(float(c["low"])<=l*1.001 for c in cs[idx+1:]):
                 cands.append(l)
     if cands:return max(cands)
     mn=min(float(c["low"]) for c in cs[-60:])
-    return mn if mn<pr-atr*0.8 else None
+    return mn if mn<pr-atr*0.5 else None
 
 def b_fvgs(ks,pr):
     gs=list()
@@ -176,24 +176,23 @@ def calc_atr(cs,n=20):
 
 def is_downtrend(cs,atr):
     if len(cs)<35 or atr<=0:return False
-    prev_seg=cs[-45:-15] if len(cs)>=45 else cs[:-15]
+    prev_seg=cs[-60:-15] if len(cs)>=60 else cs[:-15]
     rec_seg=cs[-15:-1]
     if not prev_seg or not rec_seg:return False
     hi_old=max(float(c["high"]) for c in prev_seg)
     hi_new=max(float(c["high"]) for c in rec_seg)
     lo_old=min(float(c["low"]) for c in prev_seg)
     lo_new=min(float(c["low"]) for c in rec_seg)
-    return hi_new<hi_old-atr*0.8 and lo_new<=lo_old+atr*0.3
+    return hi_new<hi_old-atr*0.3 or lo_new<lo_old-atr*0.3
 
 def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if len(cs)<25 or pr<=0:return None
-    if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0 or not is_downtrend(cs,atr):return None
     hl,hh=min(float(c["low"]) for c in cs[-120:]),max(float(c["high"]) for c in cs[-120:])
     pos=(pr-hl)/(hh-hl) if hh>hl else 1.0
-    if pos>0.65:return None
-    min_drop=atr*1.5 if strict else atr*0.75;max_app=atr*3.0;min_bars=2
+    if pos>0.82:return None
+    min_drop=atr*1.0 if strict else atr*0.6;max_app=atr*3.5;min_bars=2
     for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
         if float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
         sh=float(cs[i]["high"]);swp=hi>sh
@@ -203,23 +202,23 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
             if any(float(c["high"])>=fvg_top for c in cs[i+2:-1]):continue
         else:
             sw_hi=max(float(cs[i]["high"]),float(cs[i-1]["high"]),float(cs[i-2]["high"]))
-            lb=cs[max(0,i-10):i-2]
+            lb=cs[max(0,i-8):i-2]
             if len(lb)<3 or sw_hi<=max(float(c["high"]) for c in lb):continue
             sh=sw_hi;swp=hi>sh
         if any(float(c["high"])>=sh*0.999 for c in cs[i+1:-2]):continue
         fk=i if is_fvg else next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
-        if fk is None or len(cs[i+1:-2])<min_bars:continue
+        if len(cs[i+1:-2])<min_bars:continue
         min_l=min(float(c["low"]) for c in cs[i+1:-2])
         if (sh-min_l)<min_drop:continue
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
         if max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.999:continue
-        obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else float(cs[fk]["low"])
-        if not is_fvg and ((sh-obl_v)/sh)>0.065:obl_v=min(float(cs[i]["open"]),float(cs[i]["close"]))
-        retest_lvl=obl_v+(sh-obl_v)*0.75
+        obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else (float(cs[fk]["low"]) if fk is not None else min(float(cs[i]["open"]),float(cs[i]["close"])))
+        if ((sh-obl_v)/sh)>0.075:obl_v=min(float(cs[i]["open"]),float(cs[i]["close"]))
+        retest_lvl=obl_v+(sh-obl_v)*0.80
         if len(cs[i+1:-2][mi:])>1 and any(float(c["high"])>=retest_lvl for c in cs[i+1:-2][mi+1:]):continue
         dist=((sh-pr)/sh)*100
-        if not swp and ((sh-pr)>max_app or dist>7.5):continue
-        if swp and (((hi-sh)/sh)*100>4.5 or max(0.0,dist)>15.0):continue
+        if not swp and ((sh-pr)>max_app or dist>10.0):continue
+        if swp and (((hi-sh)/sh)*100>5.0 or max(0.0,dist)>15.0):continue
         md=f"🧲 <b>ОТКАТ В FVG + OB [{tf_name}] по тренду</b>" if is_fvg else f"📉 <b>ПАДАЮЩИЙ ТРЕНД (LH) + OB [{tf_name}]</b>"
         st=f"🔥 <b>СВИП</b> зоны <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ОТКАТ</b> к зоне <code>{fmt(sh)}</code> (до пика <b>{round(max(0.0,dist),1)}%</b>)"
         return {"st":st,"pb":round(max(0.0,dist),1),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name}
@@ -233,18 +232,17 @@ def check_ob(sym):
     if r_btc is None or r_btc>=0.35:return None
     pr=float(cs[-1]["close"]);hi=max(float(cs[-1]["high"]),float(cs[-2]["high"]))
     atr4=calc_atr(cs)
-    ob4=scan_tf(cs,pr,hi,140,4,True,"4H")
+    ob4=scan_tf(cs,pr,hi,160,3,True,"4H")
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=7 else list()
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=7 else list()
-    obd=scan_tf(csd,pr,max(float(csd[-1]["high"]),float(csd[-2]["high"])),90,2,False,"1D") if csd else None
-    obw=scan_tf(csw,pr,float(csw[-1]["high"]),50,2,False,"1W") if csw else None
+    obd=scan_tf(csd,pr,max(float(csd[-1]["high"]),float(csd[-2]["high"])),100,2,False,"1D") if csd else None
+    obw=scan_tf(csw,pr,float(csw[-1]["high"]),60,2,False,"1W") if csw else None
     cands=[x for x in (ob4,obd,obw) if x]
     if not cands:return None
     base=ob4 if ob4 else (obd if obd else obw)
     obh,obl=base["obh"],base["obl"]
-    if unmit_highs(csd,obh,0.03) or unmit_highs(csw,obh,0.03):return None
     synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
     obtf="+".join(synced) if synced else base["tf"]
     extra=list()
@@ -283,9 +281,9 @@ def main():
     if not cs:err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ";tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
-    res=[r for r in ThreadPoolExecutor(max_workers=18).map(check_ob,syms) if r]
+    res=[r for r in ThreadPoolExecutor(max_workers=20).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} крипто-пар [4H+1D+1W]. Независимых от BTC монет в падающем тренде с откатом в OB сейчас нет.");return
-    res.sort(key=lambda x:x["vol"],reverse=True)
+    res.sort(key=lambda x:(x["vol"],-x["pb"]),reverse=True)
     tg("\n".join([f"🐻 <b>[КРИПТА • ДАУНТРЕНД • НЕЗАВИСИМЫ ОТ BTC] Откат в Bearish OB</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
