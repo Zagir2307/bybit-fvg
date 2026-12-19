@@ -213,7 +213,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.999:continue
         obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else (float(cs[fk]["low"]) if fk is not None else min(float(cs[i]["open"]),float(cs[i]["close"])))
         if ((sh-obl_v)/sh)>0.06:obl_v=min(float(cs[i]["open"]),float(cs[i]["close"]))
-        if pr<obl_v*0.995 or pr>sh*1.003:continue
+        if pr<obl_v*0.975 or pr>sh*1.003:continue
         if swp and ((hi-sh)/sh)*100>2.5:continue
         md=f"🧲 <b>ВХОД В FVG + OB [{tf_name}]</b>" if is_fvg else f"📉 <b>ПАДАЮЩИЙ ТРЕНД (LH) + OB [{tf_name}]</b>"
         st=f"🔥 <b>СВИП + ВОЗВРАТ</b> под <code>{fmt(sh)}</code>" if swp else f"🎯 <b>ЦЕНА В ЗОНЕ OB</b>"
@@ -253,37 +253,57 @@ def check_ob(sym):
     obh,obl=base["obh"],base["obl"]
     sc=senior_ctx(csw,csd,obl,obh,pr)
     if sc is None:return None
-    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
-    s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else list()
-    if not confirm_1h_rejection(s1,obl,obh):return None
-    fr=fund_tag(sym)
-    if fr is None:return None
-    dp,tot=depth_info(sym,obl,obh,pr,cs,s1)
-    if dp is None:return None
+
     low_t=find_low_tgt(cs,pr,atr4)
     if not low_t:return None
 
+    synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
+    obtf="+".join(synced) if synced else base["tf"]
+    wait_reasons=list()
+
+    if pr<obl*0.995:
+        dist_p=round(((obl-pr)/pr)*100,2)
+        wait_reasons.append(f"⏳ подходит к OB (осталось +{dist_p}%)")
+
+    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":45})
+    s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=12 else list()
+    if not confirm_1h_rejection(s1,obl,obh):
+        wait_reasons.append("🕯 нет отбоя по закрытию 1H")
+
+    fr=fund_tag(sym)
+    if fr is None:
+        wait_reasons.append("⚠️ отрицательный фандинг")
+
+    dp,tot=depth_info(sym,obl,obh,pr,cs,s1)
+    if dp is None:
+        wait_reasons.append("🧱 слабый стакан / высокий 1H объём")
+
     entry_p=pr
-    sw_hi_1h=max(float(s1[-2]["high"]),float(s1[-1]["high"]))
+    sw_hi_1h=max(float(s1[-2]["high"]),float(s1[-1]["high"])) if s1 and len(s1)>=2 else obh
     sl_lvl=max(obh,sw_hi_1h)*1.005
     sl_pct=round(((sl_lvl-entry_p)/entry_p)*100,2)
     tp_pct=round(((entry_p-low_t)/entry_p)*100,2)
     if sl_pct<=0 or tp_pct<4.0:return None
     rr=round(tp_pct/sl_pct,1)
-    if rr<1.5:return None
+    if rr<1.5:
+        wait_reasons.append(f"⚖️ низкий R:R (1:{rr})")
 
-    synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
-    obtf="+".join(synced) if synced else base["tf"]
+    if wait_reasons:
+        return {
+            "ready":False,"s":disp_name(sym),"tf":obtf,"pr":fmt(pr),
+            "obl":fmt(obl),"obh":fmt(obh),"tp":fmt(low_t),"tp_pct":tp_pct,
+            "why":", ".join(wait_reasons),"vol":tot,"pb":base["pb"]
+        }
+
     extra=[f"🔥 <b>СИНХРОН ТФ [{obtf}]</b>"] if len(synced)>1 else list()
     sc_full=senior_ctx(csw,csd,obl,obh,pr,extra)
-
     trade_box=(
         f"📥 <b>Вход (Шорт):</b> <code>{fmt(entry_p)}</code> (зона OB: <code>{fmt(obl)}–{fmt(obh)}</code>)\n"
         f"  🛑 <b>Стоп-лосс:</b> <code>{fmt(sl_lvl)}</code> (<b>+{sl_pct}%</b>)\n"
         f"  🎯 <b>Тейк-профит:</b> <code>{fmt(low_t)}</code> (<b>-{tp_pct}%</b>) | <b>R:R = 1:{rr}</b>"
     )
     bt_str=f"✅ <b>Независима от BTC</b> (корр.: <b>{round(r_btc,2)}</b>)"
-    return {"s":disp_name(sym),"tf":obtf,"st":base["st"],"pb":base["pb"],"trade":trade_box,"dp":dp,"vol":tot,"fr":fr,"sc":sc_full,"bt":bt_str,"md":base["md"]}
+    return {"ready":True,"s":disp_name(sym),"tf":obtf,"st":base["st"],"pb":base["pb"],"trade":trade_box,"dp":dp,"vol":tot,"fr":fr,"sc":sc_full,"bt":bt_str,"md":base["md"]}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=list(),""
@@ -307,9 +327,29 @@ def main():
     if not cs:err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ";tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
-    res=[r for r in ThreadPoolExecutor(max_workers=20).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} пар. Готовых безопасных шорт-сетапов по закрытию 1H сейчас нет.");return
-    res.sort(key=lambda x:(x["vol"],-x["pb"]),reverse=True)
-    tg("\n".join([f"🎯 <b>[ГОТОВЫЕ ШОРТЫ • ОТБОЙ ОТ OB ПО ЗАКРЫТИЮ 1H]</b> (из {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  {r['trade']}\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    all_res=[r for r in ThreadPoolExecutor(max_workers=20).map(check_ob,syms) if r]
+    ready=[r for r in all_res if r["ready"]]
+    watch=[r for r in all_res if not r["ready"]]
+
+    if not ready and not watch:
+        tg(f"Проверено {len(syms)} пар. Ни готовых шортов, ни чистых кандидатов в OB сейчас нет.")
+        return
+
+    out=list()
+    if ready:
+        ready.sort(key=lambda x:(x["vol"],-x["pb"]),reverse=True)
+        out.append(f"🎯 <b>[ГОТОВЫЕ ШОРТЫ • ОТБОЙ ОТ OB ПО ЗАКРЫТИЮ 1H]</b> ({len(ready)} из {len(syms)}):\n")
+        for r in ready:
+            out.append(f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  {r['trade']}\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────")
+    else:
+        out.append(f"🎯 <b>Готовых входов сейчас нет</b> (проверено {len(syms)} пар).")
+
+    if watch:
+        watch.sort(key=lambda x:x["pb"])
+        out.append(f"\n👀 <b>НА КАРАНДАШЕ (чистый OB без магнитов сверху — {len(watch)} шт.):</b>")
+        for w in watch[:10]:
+            out.append(f"• <b>{w['s']} [{w['tf']}]</b> | Цена: <code>{w['pr']}</code> → OB: <code>{w['obl']}–{w['obh']}</code> (цель <code>{w['tp']}</code>, -{w['tp_pct']}%)\n  Причина ожидания: <i>{w['why']}</i>")
+
+    tg("\n".join(out))
 
 if __name__=="__main__":main()
