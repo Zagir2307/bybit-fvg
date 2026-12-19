@@ -12,22 +12,22 @@ BN=[H+f"fapi{i}."+"binance"+".com" for i in ("","1","2","3","4")]
 BY=[H+"api."+"bybit"+".com",H+"api."+"bytick"+".com"]
 OKX,BG,GT,TG=H+"www."+"okx"+".com",H+"api."+"bitget"+".com",H+"api."+"gateio"+".ws",H+"api."+"telegram"+".org"
 fmt=lambda v:f"{v:.8g}"
-ERR,BTC_4H=list(),list()
+ERR,BTC_4H,GT_MULT=list(),list(),dict()
 HDR={"User-Agent":"Mozilla/5.0","Accept":"application/json"}
 
 def is_tradfi(sym):return False
 
 def disp_name(sym):return sym.replace("-","")
 
-def fj(u,r=2):
+def fj(u,r=1):
     for i in range(r):
         try:
-            with urllib.request.urlopen(urllib.request.Request(u,headers=HDR),timeout=8) as w:return json.loads(w.read().decode())
-        except Exception as e:ERR.append(f"{u[:40]} -> {e}");time.sleep(0.25+i*0.3)
+            with urllib.request.urlopen(urllib.request.Request(u,headers=HDR),timeout=3.5) as w:return json.loads(w.read().decode())
+        except Exception as e:ERR.append(f"{u[:40]} -> {e}");time.sleep(0.15)
 
 def cf(u):
-    d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}",2) if REL else None
-    return d if d else fj(u,2)
+    d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}",1) if REL else None
+    return d if d else fj(u,1)
 
 def cfm(hs,p):
     for h in hs:
@@ -52,8 +52,7 @@ def asks_ex(ex,sym,cl):
     if ex=="OKX":d=cf(f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400");return pa(next(iter(d["data"]),{}).get("asks") if isinstance(d,dict) and d.get("code")=="0" and d.get("data") else None)
     if ex=="Bitget":d=cf(f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150");return pa(d.get("data",{}).get("asks") if isinstance(d,dict) and d.get("code")=="00000" else None)
     if ex=="Gate":
-        gs=sym.replace("-","_");c=cf(f"{GT}/api/v4/futures/usdt/contracts/{gs}")
-        m=float(c.get("quanto_multiplier",1)) if isinstance(c,dict) and c.get("quanto_multiplier") else 1.0
+        gs=sym.replace("-","_");m=GT_MULT.get(gs,1.0)
         d=cf(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100");return pa(d.get("asks") if isinstance(d,dict) else None,m)
     d=gbx("/openApi/swap/v2/quote/depth",{"symbol":sym,"limit":100});return pa(d.get("asks") if isinstance(d,dict) else None)
 
@@ -112,7 +111,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
     wt=f" (~{wm} мин торгов — <b>{wall_sz(wm)}</b>)" if wm>0 else ""
     bx=[e for w_u,_,r_t,s_h,e in wl if w_u>=5000 and (r_t>=2.0 or s_h>=0.2)];el="+".join(bx) if len(bx)>1 else ex
     if wu>=5000 and (rt>=2.0 or sh>=0.2):
-        time.sleep(15)
+        time.sleep(5)
         rem_a=asks_ex(ex,sym,cl)
         rem=sum(u for p,u in rem_a if abs(p-wp)/wp<=0.0005)
         pct=min(100,int(rem/wu*100)) if rem_a else 0
@@ -120,8 +119,8 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
             td=cfm(BN,f"/fapi/v1/aggTrades?symbol={cl}&limit=200") if abs(wp-pr)/pr<=0.005 else None
             bv=sum(float(t["p"])*float(t["q"]) for t in td if not t.get("m") and abs(float(t["p"])-wp)/wp<=0.002) if isinstance(td,list) else 0
             tr=f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv>=5000 else "";pf="🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx)>1 else "🧱 <b>СТЕНА"
-            return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
-        return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
+            return f"{pf} [{el}] ✅ 5с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
+        return f"⚠️ <b>СПУФ [{ex}] (сняли за 5с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
 
 def fvg_b(cs,pr,lookback=150):
@@ -261,20 +260,23 @@ def tg(txt):
         if len(cur)+len(ln)+1>3800:ch.append(cur);cur=ln
         else:cur=f"{cur}\n{ln}" if cur else ln
     if cur:ch.append(cur)
-    for part in ch:
+    for idx,part in enumerate(ch):
+        if idx>0:time.sleep(2.5)
         try:urllib.request.urlopen(urllib.request.Request(u,data=urllib.parse.urlencode({"chat_id":CID,"text":part,"parse_mode":"HTML"}).encode()),timeout=10)
         except Exception as e:print("TG error:",e)
 
 def main():
-    global BTC_4H
+    global BTC_4H,GT_MULT
     ERR.clear()
+    gc=cf(f"{GT}/api/v4/futures/usdt/contracts")
+    if isinstance(gc,list):GT_MULT={c.get("name",""):float(c.get("quanto_multiplier") or 1) for c in gc if c.get("name")}
     rb=gbx("/openApi/swap/v3/quote/klines",{"symbol":"BTC-USDT","interval":"4h","limit":30})
     BTC_4H=sorted(rb,key=lambda x:int(x["time"])) if rb else list()
     cs=gbx("/openApi/swap/v2/quote/contracts")
     if not cs:err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ";tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
-    res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
+    res=[r for r in ThreadPoolExecutor(max_workers=18).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} крипто-пар [4H+1D+1W] (объём ≥800K). Подходящих свежих структурных хаёв сейчас нет.");return
     res.sort(key=lambda x:x["vol"],reverse=True)
     tg("\n".join([f"🐻 <b>[КРИПТА] 4H/1D/1W Bearish OB + Структурный хай</b> (проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
