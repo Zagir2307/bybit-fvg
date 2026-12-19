@@ -187,7 +187,6 @@ def check_1h_close(s1,zl,zh,side):
         if l>zh*1.002 or cl<zl:return False
         wick=min(o,cl)-l
         return cl>o or (wick/rng)>=0.45
-
 def calc_ema(vals,period=50):
     if len(vals)<period:return None
     k=2.0/(period+1)
@@ -195,7 +194,7 @@ def calc_ema(vals,period=50):
     for v in vals[period:]:ema=v*k+ema*(1.0-k)
     return ema
 
-def has_nearby_pool(cs,edge,side,pct=0.04):
+def has_nearby_pool(cs,edge,side,pct=0.03):
     if not cs or len(cs)<6:return False
     for idx in range(1,len(cs)-1):
         if side=="SHORT":
@@ -217,11 +216,11 @@ def find_target_by_time(cs,zone_ts,entry_p,side,atr):
         if int(cs[idx]["time"])<=zone_ts:continue
         if side=="SHORT":
             l=float(cs[idx]["low"])
-            if l<entry_p-atr*0.8 and l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
+            if l<entry_p-atr*0.7 and l<=min(float(cs[idx-1]["low"]),float(cs[idx+1]["low"])):
                 if not any(float(c["low"])<=l*1.001 for c in cs[idx+1:]):cands.append(l)
         else:
             h=float(cs[idx]["high"])
-            if h>entry_p+atr*0.8 and h>=max(float(cs[idx-1]["high"]),float(cs[idx+1]["high"])):
+            if h>entry_p+atr*0.7 and h>=max(float(cs[idx-1]["high"]),float(cs[idx+1]["high"])):
                 if not any(float(c["high"])>=h*0.999 for c in cs[idx+1:]):cands.append(h)
     return (max(cands) if side=="SHORT" else min(cands)) if cands else None
 
@@ -230,13 +229,13 @@ def check_ob(sym):
     if not r4 or len(r4)<60:return None
     cs4=sorted(r4,key=lambda x:int(x["time"]))
     r_btc4=btc_corr(cs4,BTC_4H)
-    if r_btc4 is None or r_btc4>=0.35:return None
+    if r_btc4 is None or r_btc4>=0.38:return None
 
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":180})
     if not r1 or len(r1)<45:return None
     s1=sorted(r1,key=lambda x:int(x["time"]))
     r_btc1=btc_corr(s1,BTC_1H)
-    if r_btc1 is None or r_btc1>=0.35:return None
+    if r_btc1 is None or r_btc1>=0.38:return None
 
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":90})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=25 else list()
@@ -249,10 +248,9 @@ def check_ob(sym):
 
     closes4=[float(c["close"]) for c in cs4]
     ema50_now=calc_ema(closes4,50)
-    ema50_prev=calc_ema(closes4[:-5],50)
-    if ema50_now is None or ema50_prev is None:return None
-    if bias=="SHORT" and (pr>ema50_now*1.008 or ema50_now>=ema50_prev):return None
-    if bias=="LONG" and (pr<ema50_now*0.992 or ema50_now<=ema50_prev):return None
+    if ema50_now is None:return None
+    if bias=="SHORT" and pr>ema50_now*1.015:return None
+    if bias=="LONG" and pr<ema50_now*0.985:return None
 
     z1=find_zones(s1,pr,"1H",bias,120)
     z4=find_zones(cs4,pr,"4H",bias,120)
@@ -262,43 +260,36 @@ def check_ob(sym):
     r15=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"15m","limit":120})
     s15=sorted(r15,key=lambda x:int(x["time"])) if r15 and len(r15)>=45 else list()
     z15=find_zones(s15,pr,"15m",bias,90) if s15 else list()
+
+    r30=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"30m","limit":120})
+    s30=sorted(r30,key=lambda x:int(x["time"])) if r30 and len(r30)>=45 else list()
+    z30=find_zones(s30,pr,"30m",bias,90) if s30 else list()
+
+    r2=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"2h","limit":150})
+    s2=sorted(r2,key=lambda x:int(x["time"])) if r2 and len(r2)>=45 else list()
+    z2=find_zones(s2,pr,"2H",bias,110) if s2 else list()
+
     zd=find_zones(csd,pr,"1D",bias,60) if csd else list()
 
     c1=s1[-2]
     c0=s1[-1]
     atr1=calc_atr(s1)
     if atr1<=0:return None
-    sig_rng=float(c1["high"])-float(c1["low"])
-    if sig_rng>atr1*2.5:return None
-
-    if s15 and len(s15)>=4:
-        c15_prev=s15[-2]
-        if bias=="SHORT" and pr>float(c15_prev["high"]):return None
-        if bias=="LONG" and pr<float(c15_prev["low"]):return None
 
     best=None
     for z in all_z:
         side,zl,zh=z["side"],z["zl"],z["zh"]
         if side!=bias:continue
 
-        if not check_1h_close(s1,zl,zh,side):continue
-
-        if side=="SHORT":
-            if float(c0["high"])>zh*1.002:continue
-            sig_mid=(float(c1["open"])+float(c1["close"]))/2.0
-            if float(c0["close"])>sig_mid and float(c1["close"])<float(c1["open"]):continue
-        else:
-            if float(c0["low"])<zl*0.998:continue
-            sig_mid=(float(c1["open"])+float(c1["close"]))/2.0
-            if float(c0["close"])<sig_mid and float(c1["close"])>float(c1["open"]):continue
-
-        c4_prev=cs4[-2]
-        if side=="SHORT" and float(c4_prev["close"])>zh:continue
-        if side=="LONG" and float(c4_prev["close"])<zl:continue
-
         edge=zh if side=="SHORT" else zl
-        if has_nearby_pool(cs4,edge,side,0.04) or (csd and has_nearby_pool(csd,edge,side,0.045)):
+        if has_nearby_pool(cs4,edge,side,0.03) or (csd and has_nearby_pool(csd,edge,side,0.035)):
             continue
+
+        confirmed=check_1h_close(s1,zl,zh,side)
+        if confirmed:
+            if (float(c1["high"])-float(c1["low"]))>atr1*2.8:confirmed=False
+            if side=="SHORT" and float(c0["high"])>zh*1.003:continue
+            if side=="LONG" and float(c0["low"])<zl*0.997:continue
 
         recent_hi=max(float(c["high"]) for c in s1[-3:])
         recent_lo=min(float(c["low"]) for c in s1[-3:])
@@ -306,19 +297,19 @@ def check_ob(sym):
 
         tfs=[z["tf"]]
         kinds={z["kind"]}
-        for oz in (z15+z1+z4+zd):
+        for oz in (z15+z30+z1+z2+z4+zd):
             if oz["side"]==side and oz["tf"] not in tfs:
-                if abs(oz["zh"]-zh)/zh<=0.015 or abs(oz["zl"]-zl)/zl<=0.015:
+                if abs(oz["zh"]-zh)/zh<=0.018 or abs(oz["zl"]-zl)/zl<=0.018:
                     tfs.append(oz["tf"]);kinds.add(oz["kind"])
         if len(kinds)>1:tfs.append("OB+FVG")
 
-        if len(tfs)<3:continue
+        if len(tfs)<4:continue
 
-        entry_p=pr
+        entry_p=pr if confirmed else (zl if side=="SHORT" else zh)
         sl_lvl=(max(zh,recent_hi)*1.003) if side=="SHORT" else (min(zl,recent_lo)*0.997)
 
-        if side=="SHORT" and (entry_p>=sl_lvl or entry_p<zl*0.985):continue
-        if side=="LONG" and (entry_p<=sl_lvl or entry_p>zh*1.015):continue
+        if side=="SHORT" and (entry_p>=sl_lvl or entry_p<zl*0.982):continue
+        if side=="LONG" and (entry_p<=sl_lvl or entry_p>zh*1.018):continue
 
         ref_cs=s1 if z["tf"]=="1H" else cs4
         zone_ts=int(ref_cs[z["idx"]]["time"])
@@ -335,35 +326,38 @@ def check_ob(sym):
             sl_pct=round(((entry_p-sl_lvl)/entry_p)*100,2)
             tp_pct=round(((tp_lvl-entry_p)/entry_p)*100,2)
 
-        if sl_pct<0.8 or sl_pct>5.0 or tp_pct<2.5:continue
+        if sl_pct<0.6 or sl_pct>5.5 or tp_pct<2.0:continue
         rr=round(tp_pct/sl_pct,2)
-        if rr<1.8:continue
+        if rr<1.6:continue
 
-        score=len(tfs)+(2 if swept else 1)+(1 if rr>=2.5 else 0)
-        grade="A+" if score>=5 else "A"
-        cand={"side":side,"zl":zl,"zh":zh,"tfs":tfs,"swept":swept,"entry":entry_p,"sl":sl_lvl,"sl_pct":sl_pct,"tp":tp_lvl,"tp_pct":tp_pct,"rr":rr,"grade":grade,"score":score}
-        if best is None or (cand["swept"],cand["score"],cand["rr"])>(best["swept"],best["score"],best["rr"]):
+        score=len(tfs)+(2 if confirmed else 0)+(1 if swept else 0)+(1 if rr>=2.2 else 0)
+        grade="A+" if score>=6 else "A"
+        cand={"side":side,"zl":zl,"zh":zh,"tfs":tfs,"confirmed":confirmed,"swept":swept,"entry":entry_p,"sl":sl_lvl,"sl_pct":sl_pct,"tp":tp_lvl,"tp_pct":tp_pct,"rr":rr,"grade":grade,"score":score,"dist":z["dist"]}
+        if best is None or (cand["confirmed"],cand["score"],cand["rr"])>(best["confirmed"],best["score"],best["rr"]):
             best=cand
 
     if not best:return None
 
-    side_lbl="🔴 <b>ШОРТ (по 4H/1D тренду)</b>" if best["side"]=="SHORT" else "🟢 <b>ЛОНГ (по 4H/1D тренду)</b>"
-    sw_lbl="💥 <b>СВИП СНЯТ + ОТБОЙ 1H</b>" if best["swept"] else "✅ <b>ЧИСТЫЙ ОТБОЙ 1H (путь за стопом чист)</b>"
+    side_lbl="🔴 <b>ШОРТ (тренд 1D+4H)</b>" if best["side"]=="SHORT" else "🟢 <b>ЛОНГ (тренд 1D+4H)</b>"
+    if best["confirmed"]:
+        st_lbl="💥 <b>СВИП СНЯТ + ОТБОЙ 1H (Вход)</b>" if best["swept"] else "🔥 <b>ПОДТВЕРЖДЁННЫЙ ОТБОЙ 1H (Вход)</b>"
+    else:
+        st_lbl=f"⏳ <b>ЛИМИТКА У ЧИСТОЙ ЗОНЫ</b> (до края {max(0.0,best['dist'])}%)"
     tfs_str=" + ".join(best["tfs"])
     dp=depth_brief(sym,best["zl"],best["zh"],best["side"])
     fr=fund_tag(sym)
     corr_max=round(max(r_btc4,r_btc1),2)
 
     card=(
-        f"• <b>{disp_name(sym)}</b> | {side_lbl} | <b>Оценка {best['grade']}</b>\n"
-        f"  {sw_lbl}\n"
+        f"• <b>{disp_name(sym)}</b> | {side_lbl} | <b>Оценка {best['grade']}</b> ({len(best['tfs'])} совп.)\n"
+        f"  {st_lbl}\n"
         f"  🧩 Совпадения: <b>{tfs_str}</b> (макс. корр. BTC: <b>{corr_max}</b>)\n"
         f"  📥 <b>Вход:</b> <code>{fmt(best['entry'])}</code> (зона: <code>{fmt(best['zl'])}–{fmt(best['zh'])}</code>)\n"
         f"  🛑 <b>Стоп:</b> <code>{fmt(best['sl'])}</code> (<b>{best['sl_pct']}%</b>)\n"
         f"  🎯 <b>Цель:</b> <code>{fmt(best['tp'])}</code> (<b>{best['tp_pct']}%</b>) | <b>RRR: {best['rr']}</b>\n"
         f"  {dp}"+(f"\n  {fr}" if fr else "")
     )
-    return {"swept":best["swept"],"score":best["score"],"rr":best["rr"],"card":card}
+    return {"confirmed":best["confirmed"],"score":best["score"],"rr":best["rr"],"card":card}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=list(),""
@@ -392,12 +386,12 @@ def main():
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=20).map(check_ob,syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} пар. Строгих сетапов A/A+ по 4H/1D тренду (отбой 1H, без пулов за стопом) сейчас нет.")
+        tg(f"Проверено {len(syms)} пар. Сетапов от 4 совпадений ТФ (тренд 1D+4H, без пулов за стопом) сейчас нет.")
         return
 
-    res.sort(key=lambda x:(x["swept"],x["score"],x["rr"]),reverse=True)
-    top=res[:5]
-    hdr=f"💎 <b>[ИДЕАЛЬНЫЕ СЕТАПЫ A/A+ • СТРОГО ПО 4H/1D ТРЕНДУ]</b> (найдено {len(res)}, топ-{len(top)} из {len(syms)}):\n"
+    res.sort(key=lambda x:(x["confirmed"],x["score"],x["rr"]),reverse=True)
+    top=res[:8]
+    hdr=f"💎 <b>[МУЛЬТИ-ТФ СЕТАПЫ 4+ СОВПАДЕНИЯ • ТРЕНД 1D+4H]</b> (найдено {len(res)}, топ-{len(top)} из {len(syms)}):\n"
     tg("\n".join([hdr]+[f"{r['card']}\n────────────────────" for r in top]))
 
 if __name__=="__main__":main()
