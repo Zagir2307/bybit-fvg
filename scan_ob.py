@@ -45,7 +45,6 @@ def pa(rows,m=1.0):
         else:it=iter(x);p,q=float(next(it)),float(next(it))
         if p>0 and q>0:out.append((p,p*q*m))
     return out
-
 def book_ex(ex,sym,cl,side="asks"):
     bk="a" if side=="asks" else "b"
     if ex=="Binance":d=cfm(BN,f"/fapi/v1/depth?symbol={cl}&limit=500");return pa(d.get(side) if isinstance(d,dict) else None)
@@ -64,7 +63,7 @@ def fund_tag(sym,direction="SHORT"):
     if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
     if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
         it=next(iter(by["result"]["list"]),{})
-        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it["nextFundingTime",0)),"Bybit"))
+        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime",0)),"Bybit"))
     if isinstance(bx,dict) and "lastFundingRate" in bx:rt.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime",0)),"BingX"))
     if not rt:return ""
     fr,nxt,ex=min(rt) if direction=="SHORT" else max(rt);nw=time.time()*1000;nx=[max(0,int((t-nw)/60000)) for _,t,_ in rt if t>nw]
@@ -86,7 +85,6 @@ def btc_tag(cs):
     r=calc_btc_corr(cs)
     if r is None:return "🔗 Связь с BTC: нет данных"
     return f"✅ <b>Живёт своей жизнью</b> (корр. BTC: <b>{round(r,2)}</b>)"
-
 def vol_1h(s1,cs4,direction="SHORT"):
     qv=lambda c:float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"])
     if not s1 or len(s1)<6:return qv(cs4[-2])/240.0,"📊 1H объём: нет данных"
@@ -205,7 +203,6 @@ def senior_ctx(sym,csw,csd,obl,obh,pr,direction="SHORT",extra_notes=None):
         if abw:gl,gh=max(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] ниже: <code>{fmt(gl)}–{fmt(gh)}</code> (риск пролива туда)")
         if abd:gl,gh=max(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] ниже: <code>{fmt(gl)}–{fmt(gh)}</code> (риск пролива туда)")
     return "\n  ".join(ls) if ls else "✅ Старших имбалансов против зоны нет — зона чистая"
-
 def calc_atr(cs,n=20):
     sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
     trs=[max(float(sub[k]["high"])-float(sub[k]["low"]),abs(float(sub[k]["high"])-float(sub[k-1]["close"])),abs(float(sub[k]["low"])-float(sub[k-1]["close"]))) for k in range(1,len(sub))]
@@ -251,6 +248,7 @@ def check_1h_close(s1,direction):
             desc="бычья свеча" if is_bull else "отбойный пин-бар снизу"
             return True,f"🕯 1H закрытие: <b>подтверждено ({desc})</b>"
     return False,""
+
 def find_target_zone(cs,entry,direction):
     if not cs or len(cs)<15:return None
     cl=cs[:-1]
@@ -259,7 +257,6 @@ def find_target_zone(cs,entry,direction):
         return max(cands) if cands else min(float(c["low"]) for c in cl[-30:])
     cands=[min(float(cl[i]["open"]),float(cl[i]["close"])) for i in range(len(cl)-3,max(2,len(cl)-100),-1) if float(cl[i]["high"])>entry*1.015 and float(cl[i]["high"])>=max(float(cl[i-1]["high"]),float(cl[i+1]["high"])) and not any(float(c["high"])>float(cl[i]["high"])*1.002 for c in cl[i+1:])]
     return min(cands) if cands else max(float(c["high"]) for c in cl[-30:])
-
 def scan_trend_zone(cs,pr,hi,lo,direction,tf_name="4H"):
     if not cs or len(cs)<25 or pr<=0:return None
     atr=calc_atr(cs)
