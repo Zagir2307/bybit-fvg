@@ -275,7 +275,7 @@ def scan_trend_zone(cs,pr,hi,lo,direction,tf_name="4H"):
             obl_v=float(cl[fk]["low"]) if is_fvg else min(float(cl[i]["open"]),float(cl[i]["close"]))
             if ((sh-obl_v)/sh)>0.06:obl_v=min(float(cl[i]["open"]),float(cl[i]["close"]))
             swp=hi>sh;swp_pct=((hi-sh)/sh)*100 if swp else 0.0;dist_pct=((obl_v-pr)/pr)*100
-            if (swp and (swp_pct>2.0 or pr>sh*1.005)) or (not swp and (dist_pct>5.5 or pr>sh*1.002)):continue
+            if (swp and (swp_pct>1.8 or pr>sh*1.005)) or (not swp and (dist_pct>4.0 or pr>sh*1.002)):continue
             entry,stop=obl_v,sh*1.004;target=find_target_zone(cs,entry,"SHORT")
             if not target or target>=entry:continue
             risk,reward=(stop-entry)/entry,(entry-target)/entry
@@ -288,13 +288,13 @@ def scan_trend_zone(cs,pr,hi,lo,direction,tf_name="4H"):
             obh_v=float(cl[fk]["high"]) if is_fvg else max(float(cl[i]["open"]),float(cl[i]["close"]))
             if ((obh_v-sl)/sl)>0.06:obh_v=max(float(cl[i]["open"]),float(cl[i]["close"]))
             swp=lo<sl;swp_pct=((sl-lo)/sl)*100 if swp else 0.0;dist_pct=((pr-obh_v)/pr)*100
-            if (swp and (swp_pct>2.0 or pr<sl*0.995)) or (not swp and (dist_pct>5.5 or pr<sl*0.998)):continue
+            if (swp and (swp_pct>1.8 or pr<sl*0.995)) or (not swp and (dist_pct>4.0 or pr<sl*0.998)):continue
             entry,stop=obh_v,sl*0.996;target=find_target_zone(cs,entry,"LONG")
             if not target or target<=entry:continue
             risk,reward=(entry-stop)/entry,(target-entry)/entry
         if risk<=0 or reward<=0:continue
         rrr=round((reward-FEE_PCT/100)/risk,2)
-        if rrr<1.5:continue
+        if rrr<1.8:continue
         zl,zh=(obl_v,sh) if direction=="SHORT" else (sl,obh_v)
         sgn="+" if direction=="SHORT" else "-"
         md=f"🧲 <b>ПЕРЕКРЫТИЕ FVG + OB [{tf_name}]</b>" if is_fvg else (f"📉 <b>ПАДАЮЩИЙ ТРЕНД (LH) + OB [{tf_name}]</b>" if direction=="SHORT" else f"📈 <b>РАСТУЩИЙ ТРЕНД (HL) + OB [{tf_name}]</b>")
@@ -308,28 +308,35 @@ def check_ob(sym):
     cs=sorted(res,key=lambda x:int(x["time"]))
     r_btc=calc_btc_corr(cs)
     if r_btc is None or r_btc>=0.35:return None
+    t4=get_trend(cs)
+    if t4=="NEUTRAL":return None
+    direction="LONG" if t4=="UP" else "SHORT"
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":80})
     if not r1 or len(r1)<25:return None
     s1=sorted(r1,key=lambda x:int(x["time"]))
-    gk=lambda iv,lm:sorted(d,key=lambda x:int(x["time"])) if (d:=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":iv,"limit":lm})) and len(d)>=15 else list()
-    csd,csw,s30,s15,s5=gk("1d",180),gk("1w",80),gk("30m",60),gk("15m",60),gk("5m",60)
-    trends={"1D":get_trend(csd),"4H":get_trend(cs),"1H":get_trend(s1),"30M":get_trend(s30),"15M":get_trend(s15),"5M":get_trend(s5)}
-    if trends["4H"]=="NEUTRAL" or trends["1D"]!=trends["4H"]:return None
-    direction="LONG" if trends["4H"]=="UP" else "SHORT"
-    aligned=sum(1 for t in trends.values() if t==trends["4H"])
-    if aligned<2:return None
+    if get_trend(s1)!=t4:return None
     ok_1h,h1_note=check_1h_close(s1,direction)
     if not ok_1h:return None
     pr=float(cs[-1]["close"]);hi=max(float(cs[-1]["high"]),float(cs[-2]["high"]));lo=min(float(cs[-1]["low"]),float(cs[-2]["low"]))
     base=scan_trend_zone(cs,pr,hi,lo,direction,"4H") or scan_trend_zone(s1,pr,max(float(s1[-1]["high"]),float(s1[-2]["high"])),min(float(s1[-1]["low"]),float(s1[-2]["low"])),direction,"1H")
     if not base:return None
+    gk=lambda iv,lm:sorted(d,key=lambda x:int(x["time"])) if (d:=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":iv,"limit":lm})) and len(d)>=15 else list()
+    csd=gk("1d",180)
+    if get_trend(csd)!=t4:return None
+    csw,s30,s15,s5=gk("1w",80),gk("30m",60),gk("15m",60),gk("5m",60)
+    trends={"1D":t4,"4H":t4,"1H":t4,"30M":get_trend(s30),"15M":get_trend(s15),"5M":get_trend(s5)}
+    aligned=sum(1 for t in trends.values() if t==t4)
+    if aligned<4:return None
     obl,obh=base["zl"],base["zh"]
-    grade="Оценка A" if (aligned>=4 and base["rrr"]>=2.2) else "Оценка B"
     extra=list()
     uh4=unmit_levels(cs,obl,obh,direction,0.03)
     if uh4:extra.append(f"📍 Уровень [4H] в пределах 3%: <code>{fmt(min(uh4) if direction=='SHORT' else max(uh4))}</code>")
+    sc_txt=senior_ctx(sym,csw,csd,obl,obh,pr,direction,extra)
+    is_top=(aligned>=5 and base["rrr"]>=2.2) or ("🔥" in sc_txt)
+    if not is_top:return None
+    grade="Оценка A" if (aligned>=5 and base["rrr"]>=2.2) else "Оценка B+"
     dp,tot=depth_info(sym,obl,obh,pr,cs,s1,direction)
-    return {"s":disp_name(sym),"dir":direction,"grade":grade,"aligned":aligned,"tf":base["tf"],"st":base["st"],"md":base["md"],"obl":fmt(obl),"obh":fmt(obh),"entry":fmt(base["entry"]),"stop":fmt(base["stop"]),"target":fmt(base["target"]),"rrr":base["rrr"],"sl_pct":base["sl_pct"],"tp_pct":base["tp_pct"],"pr":fmt(pr),"h1":h1_note,"sc":senior_ctx(sym,csw,csd,obl,obh,pr,direction,extra),"bt":btc_tag(cs),"dp":dp,"vol":tot,"fr":fund_tag(sym,direction)}
+    return {"s":disp_name(sym),"dir":direction,"grade":grade,"aligned":aligned,"tf":base["tf"],"st":base["st"],"md":base["md"],"obl":fmt(obl),"obh":fmt(obh),"entry":fmt(base["entry"]),"stop":fmt(base["stop"]),"target":fmt(base["target"]),"rrr":base["rrr"],"sl_pct":base["sl_pct"],"tp_pct":base["tp_pct"],"pr":fmt(pr),"h1":h1_note,"sc":sc_txt,"bt":btc_tag(cs),"dp":dp,"vol":tot,"fr":fund_tag(sym,direction)}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=list(),""
@@ -350,10 +357,10 @@ def main():
     if not cs:err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ";tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
-    res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} крипто-пар [1D/4H/1H/30M/15M/5M] (объём ≥300K). Трендовых коррекций к OB с подтверждением 1H свечи на автономных от BTC монетах сейчас нет.");return
+    res=[r for r in ThreadPoolExecutor(max_workers=14).map(check_ob,syms) if r]
+    if not res:tg(f"Проверено {len(syms)} пар [1D/4H/1H/30M/15M/5M]. Топовых сетапов (автономные от BTC + совпадение ТФ + 1H закрытие) сейчас нет.");return
     res.sort(key=lambda x:(x["grade"]=="Оценка A",x["rrr"],x["vol"]),reverse=True)
-    lines=[f"🎯 <b>[КРИПТА] Трендовые OB/FVG (подтверждение 1H свечи, автономные от BTC)</b> (проверено {len(syms)} пар):\n"]
+    lines=[f"🎯 <b>[ТОП-ОТБОР] Автономные от BTC + Трендовые OB/FVG</b> (проверено {len(syms)} пар):\n"]
     for r in res:
         db="🟢 <b>ДЛИННЫЙ (LONG)</b>" if r["dir"]=="LONG" else "🔴 <b>КОРОТКИЙ (SHORT)</b>"
         lines.append(f"• <b>{r['s']} [{r['tf']}]</b> | {db} | <b>{r['grade']}</b> ({r['aligned']}/6 ТФ)\n  {r['st']} (цена: <code>{r['pr']}</code>)\n  {r['md']}\n  📍 Вход: <code>{r['entry']}</code> | Стоп: <code>{r['stop']}</code> (-{r['sl_pct']}%) | Цель: <code>{r['target']}</code> (+{r['tp_pct']}%) | <b>RRR: {r['rrr']}</b>\n  {r['h1']}\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────")
