@@ -275,7 +275,7 @@ def scan_trend_zone(cs,pr,hi,lo,direction,tf_name="4H"):
             obl_v=float(cl[fk]["low"]) if is_fvg else min(float(cl[i]["open"]),float(cl[i]["close"]))
             if ((sh-obl_v)/sh)>0.06:obl_v=min(float(cl[i]["open"]),float(cl[i]["close"]))
             swp=hi>sh;swp_pct=((hi-sh)/sh)*100 if swp else 0.0;dist_pct=((obl_v-pr)/pr)*100
-            if (swp and (swp_pct>1.5 or pr>sh*1.005)) or (not swp and (dist_pct>2.5 or pr>sh*1.002)):continue
+            if (swp and (swp_pct>2.0 or pr>sh*1.005)) or (not swp and (dist_pct>5.5 or pr>sh*1.002)):continue
             entry,stop=obl_v,sh*1.004;target=find_target_zone(cs,entry,"SHORT")
             if not target or target>=entry:continue
             risk,reward=(stop-entry)/entry,(entry-target)/entry
@@ -288,13 +288,13 @@ def scan_trend_zone(cs,pr,hi,lo,direction,tf_name="4H"):
             obh_v=float(cl[fk]["high"]) if is_fvg else max(float(cl[i]["open"]),float(cl[i]["close"]))
             if ((obh_v-sl)/sl)>0.06:obh_v=max(float(cl[i]["open"]),float(cl[i]["close"]))
             swp=lo<sl;swp_pct=((sl-lo)/sl)*100 if swp else 0.0;dist_pct=((pr-obh_v)/pr)*100
-            if (swp and (swp_pct>1.5 or pr<sl*0.995)) or (not swp and (dist_pct>2.5 or pr<sl*0.998)):continue
+            if (swp and (swp_pct>2.0 or pr<sl*0.995)) or (not swp and (dist_pct>5.5 or pr<sl*0.998)):continue
             entry,stop=obh_v,sl*0.996;target=find_target_zone(cs,entry,"LONG")
             if not target or target<=entry:continue
             risk,reward=(entry-stop)/entry,(target-entry)/entry
         if risk<=0 or reward<=0:continue
         rrr=round((reward-FEE_PCT/100)/risk,2)
-        if rrr<1.6:continue
+        if rrr<1.5:continue
         zl,zh=(obl_v,sh) if direction=="SHORT" else (sl,obh_v)
         sgn="+" if direction=="SHORT" else "-"
         md=f"🧲 <b>ПЕРЕКРЫТИЕ FVG + OB [{tf_name}]</b>" if is_fvg else (f"📉 <b>ПАДАЮЩИЙ ТРЕНД (LH) + OB [{tf_name}]</b>" if direction=="SHORT" else f"📈 <b>РАСТУЩИЙ ТРЕНД (HL) + OB [{tf_name}]</b>")
@@ -314,17 +314,17 @@ def check_ob(sym):
     gk=lambda iv,lm:sorted(d,key=lambda x:int(x["time"])) if (d:=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":iv,"limit":lm})) and len(d)>=15 else list()
     csd,csw,s30,s15,s5=gk("1d",180),gk("1w",80),gk("30m",60),gk("15m",60),gk("5m",60)
     trends={"1D":get_trend(csd),"4H":get_trend(cs),"1H":get_trend(s1),"30M":get_trend(s30),"15M":get_trend(s15),"5M":get_trend(s5)}
-    if trends["4H"]=="NEUTRAL" or trends["1D"]!=trends["4H"] or trends["1H"]!=trends["4H"]:return None
+    if trends["4H"]=="NEUTRAL" or trends["1D"]!=trends["4H"]:return None
     direction="LONG" if trends["4H"]=="UP" else "SHORT"
     aligned=sum(1 for t in trends.values() if t==trends["4H"])
-    if aligned<4:return None
+    if aligned<2:return None
     ok_1h,h1_note=check_1h_close(s1,direction)
     if not ok_1h:return None
     pr=float(cs[-1]["close"]);hi=max(float(cs[-1]["high"]),float(cs[-2]["high"]));lo=min(float(cs[-1]["low"]),float(cs[-2]["low"]))
     base=scan_trend_zone(cs,pr,hi,lo,direction,"4H") or scan_trend_zone(s1,pr,max(float(s1[-1]["high"]),float(s1[-2]["high"])),min(float(s1[-1]["low"]),float(s1[-2]["low"])),direction,"1H")
     if not base:return None
     obl,obh=base["zl"],base["zh"]
-    grade="Оценка A" if (aligned>=5 and base["rrr"]>=2.3) else "Оценка B"
+    grade="Оценка A" if (aligned>=4 and base["rrr"]>=2.2) else "Оценка B"
     extra=list()
     uh4=unmit_levels(cs,obl,obh,direction,0.03)
     if uh4:extra.append(f"📍 Уровень [4H] в пределах 3%: <code>{fmt(min(uh4) if direction=='SHORT' else max(uh4))}</code>")
