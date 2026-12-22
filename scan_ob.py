@@ -63,13 +63,12 @@ def fund_tag(sym):
     if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
     if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
         it=next(iter(by["result"]["list"]),{})
-        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it["nextFundingTime",0)),"Bybit"))
+        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime",0)),"Bybit"))
     if isinstance(bx,dict) and "lastFundingRate" in bx:rt.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime",0)),"BingX"))
     if not rt:return ""
     fr,nxt,ex=min(rt);nw=time.time()*1000;nx=[max(0,int((t-nw)/60000)) for _,t,_ in rt if t>nw]
     ml=min(nx) if nx else (max(0,int((nxt-nw)/60000)) if nxt>0 else 0);ts=f" (через {ml} мин)" if nx or nxt>0 else ""
     return f"🚨 <b>Фандинг [{ex}] {round(fr,2)}%{ts} — риск сквиза!</b>" if fr<=-0.15 else (f"✅ Фандинг [{ex}] +{round(fr,3)}%{ts}" if fr>=0.03 else f"💰 Фандинг [{ex}] {round(fr,3)}%{ts}")
-
 def calc_btc_corr(cs):
     if len(BTC_4H)<25 or len(cs)<25:return None
     bm={int(c["time"]):(float(c["close"])-float(c["open"]))/float(c["open"])*100 for c in BTC_4H[-25:] if float(c["open"])>0}
@@ -155,7 +154,6 @@ def unmit_highs(ks,obh,max_pct=0.03):
             if h>=max(float(ks[idx-1]["high"]),float(ks[idx+1]["high"])):
                 if not any(float(c["high"])>=h*0.999 for c in ks[idx+1:-1]):out.append(h)
     return out
-
 def senior_ctx(sym,csw,csd,obl,obh,pr,extra_notes=None):
     gw,gd=b_fvgs(csw,pr) if csw else list(),b_fvgs(csd,pr) if csd else list()
     abw=[(gl,gh) for gl,gh in gw if gh>obh*1.012];abd=[(gl,gh) for gl,gh in gd if gh>obh*1.012]
