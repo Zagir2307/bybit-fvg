@@ -258,7 +258,7 @@ def scan_trend_zone(cs,cs4,pr,hi,lo,direction,tf_name="4H"):
     atr=calc_atr(cs)
     if atr<=0:return None
     cl=cs[:-1]
-    max_dist=2.2 if tf_name=="15M" else 3.0
+    max_dist=2.8 if tf_name=="15M" else 4.0
     buf=0.003 if tf_name=="15M" else 0.004
     for i in range(len(cl)-4,max(5,len(cl)-110),-1):
         after=cl[i+1:-2]
@@ -343,8 +343,13 @@ def tg(txt):
         else:cur=f"{cur}\n{ln}" if cur else ln
     if cur:ch.append(cur)
     for part in ch:
-        try:urllib.request.urlopen(urllib.request.Request(u,data=urllib.parse.urlencode({"chat_id":CID,"text":part,"parse_mode":"HTML"}).encode()),timeout=10)
-        except Exception as e:print("TG error:",e)
+        for attempt in range(3):
+            try:
+                urllib.request.urlopen(urllib.request.Request(u,data=urllib.parse.urlencode({"chat_id":CID,"text":part,"parse_mode":"HTML"}).encode()),timeout=20)
+                break
+            except Exception as e:
+                print(f"TG error (try {attempt+1}):",e)
+                time.sleep(1.5)
 
 def main():
     global BTC_4H
@@ -356,9 +361,9 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=12).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} крипто-пар [4H/1H/15M] (объём ≥300K, корр. BTC < 0.35). Близких сетапов (до 3%) сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} крипто-пар [4H/1H/15M] (объём ≥300K, корр. BTC < 0.35). Близких сетапов (до 4%) сейчас нет.");return
     res.sort(key=lambda x:(x["grade"]=="Оценка A",x["rrr"],x["vol"]),reverse=True)
-    lines=[f"🎯 <b>[КРИПТА] Автономные от BTC | OB/FVG [4H/1H/15M] (до 3% до входа)</b> (проверено {len(syms)} пар):\n"]
+    lines=[f"🎯 <b>[КРИПТА] Автономные от BTC | OB/FVG [4H/1H/15M] (до 4% до входа)</b> (проверено {len(syms)} пар):\n"]
     for r in res:
         db="🟢 <b>ДЛИННЫЙ (LONG)</b>" if r["dir"]=="LONG" else "🔴 <b>КОРОТКИЙ (SHORT)</b>"
         lines.append(f"• <b>{r['s']} [{r['tf']}]</b> | {db} | <b>{r['grade']}</b> ({r['aligned']}/6 ТФ)\n  {r['st']} (цена: <code>{r['pr']}</code>)\n  {r['md']}\n  📍 Вход: <code>{r['entry']}</code> | Стоп: <code>{r['stop']}</code> (-{r['sl_pct']}%) | Цель [4H]: <code>{r['target']}</code> (+{r['tp_pct']}%) | <b>RRR: {r['rrr']}</b>\n  {r['h1']}\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────")
