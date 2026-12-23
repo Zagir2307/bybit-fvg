@@ -204,7 +204,6 @@ def senior_ctx(sym,csw,csd,obl,obh,pr,direction="SHORT",extra_notes=None):
         if abw:gl,gh=max(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] ниже: <code>{fmt(gl)}–{fmt(gh)}</code> (риск пролива туда)")
         if abd:gl,gh=max(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] ниже: <code>{fmt(gl)}–{fmt(gh)}</code> (риск пролива туда)")
     return "\n  ".join(ls) if ls else "✅ Старших имбалансов против зоны нет — зона чистая"
-
 def calc_atr(cs,n=20):
     sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
     trs=[max(float(sub[k]["high"])-float(sub[k]["low"]),abs(float(sub[k]["high"])-float(sub[k-1]["close"])),abs(float(sub[k]["low"])-float(sub[k-1]["close"]))) for k in range(1,len(sub))]
@@ -259,6 +258,7 @@ def find_target_zone(cs,entry,direction):
         return max(cands) if cands else min(float(c["low"]) for c in cl[-30:])
     cands=[min(float(cl[i]["open"]),float(cl[i]["close"])) for i in range(len(cl)-3,max(2,len(cl)-100),-1) if float(cl[i]["high"])>entry*1.015 and float(cl[i]["high"])>=max(float(cl[i-1]["high"]),float(cl[i+1]["high"])) and not any(float(c["high"])>float(cl[i]["high"])*1.002 for c in cl[i+1:])]
     return min(cands) if cands else max(float(c["high"]) for c in cl[-30:])
+
 def scan_trend_zone(cs,cs_tgt,pr,hi,lo,direction,tf_name="4H"):
     if not cs or len(cs)<25 or pr<=0:return None
     atr=calc_atr(cs)
@@ -303,7 +303,6 @@ def scan_trend_zone(cs,cs_tgt,pr,hi,lo,direction,tf_name="4H"):
         st=f"🔥 <b>СВИП</b> зоны <code>{fmt(zl)}–{fmt(zh)}</code> (закол <b>{sgn}{round(swp_pct,2)}%</b>)" if swp else f"⏳ <b>КОРРЕКЦИЯ</b> к зоне <code>{fmt(zl)}–{fmt(zh)}</code> (до входа <b>{round(max(0.0,dist_pct),2)}%</b>)"
         return {"st":st,"md":md,"tf":tf_name,"zl":zl,"zh":zh,"entry":entry,"stop":stop,"target":target,"rrr":rrr,"sl_pct":round(risk*100,1),"tp_pct":round(reward*100,1),"dist":0.0 if swp else max(0.0,dist_pct)}
     return None
-
 def check_ob(sym):
     res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":350})
     if not res or len(res)<35:return None
@@ -330,7 +329,7 @@ def check_ob(sym):
     uh4=unmit_levels(cs,obl,obh,direction,0.03)
     if uh4:extra.append(f"📍 Уровень [4H] в пределах 3%: <code>{fmt(min(uh4) if direction=='SHORT' else max(uh4))}</code>")
     dp,tot=depth_info(sym,obl,obh,pr,cs,s1,direction)
-    return {"s":disp_name(sym),"dir":direction,"grade":grade,"aligned":aligned,"tf":base["tf"],"st":base["st"],"md":base["md"],"obl":fmt(obl),"obh":fmt(obh),"entry":fmt(base["entry"]),"stop":fmt(base["stop"]),"target":fmt(base["target"]),"rrr":base["rrr"],"sl_pct":base["sl_pct"],"tp_pct":base["tp_pct"],"pr":fmt(pr),"h1":h1_note,"sc":senior_ctx(sym,csw,csd,obl,obh,pr,direction,extra),"bt":btc_tag(cs),"dp":dp,"vol":tot,"fr":fund_tag(sym,direction)}
+    return {"s":disp_name(sym),"dir":direction,"grade":grade,"aligned":aligned,"tf":base["tf"],"st":base["st"],"md":base["md"],"obl":fmt(obl),"obh":fmt(obh),"entry":fmt(base["entry"]),"stop":fmt(base["stop"]),"target":fmt(base["target"]),"rrr":base["rrr"],"sl_pct":base["sl_pct"],"tp_pct":base["tp_pct"],"pr":fmt(pr),"dist":base["dist"],"h1":h1_note,"sc":senior_ctx(sym,csw,csd,obl,obh,pr,direction,extra),"bt":btc_tag(cs),"dp":dp,"vol":tot,"fr":fund_tag(sym,direction)}
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=list(),""
