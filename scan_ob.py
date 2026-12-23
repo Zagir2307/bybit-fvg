@@ -11,29 +11,27 @@ MIN_RRR=1.5
 MAX_DIST=2.5
 H="https://"
 BX=H+"open-api."+"bingx"+".com"
-BN=[H+f"fapi{i}."+"binance"+".com" for i in ("","1","2","3","4")]
-BY=[H+"api."+"bybit"+".com",H+"api."+"bytick"+".com"]
+BY=H+"api."+"bybit"+".com"
 OKX,BG,GT,TG=H+"www."+"okx"+".com",H+"api."+"bitget"+".com",H+"api."+"gateio"+".ws",H+"api."+"telegram"+".org"
 fmt=lambda v:f"{v:.8g}"
 ERR,BTC_4H=list(),list()
 HDR={"User-Agent":"Mozilla/5.0","Accept":"application/json"}
+START_TS=time.time()
 
 def disp_name(sym):return sym.replace("-","")
 
-def fj(u,r=2):
-    for i in range(r):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(u,headers=HDR),timeout=8) as w:return json.loads(w.read().decode())
-        except Exception as e:ERR.append(f"{u[:40]} -> {e}");time.sleep(0.25+i*0.3)
+def fj(u):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(u,headers=HDR),timeout=3) as w:return json.loads(w.read().decode())
+    except Exception as e:
+        ERR.append(f"{u[:40]} -> {e}")
+        return None
 
 def cf(u):
-    d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}",2) if REL else None
-    return d if d else fj(u,2)
-
-def cfm(hs,p):
-    for h in hs:
-        d=cf(f"{h}{p}")
-        if (isinstance(d,list) and d) or (isinstance(d,dict) and (d.get("asks") or d.get("bids") or d.get("retCode")==0 or "lastFundingRate" in d)):return d
+    if REL:
+        d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}")
+        if d:return d
+    return fj(u)
 
 def gbx(p,pr=None):
     d=cf(f"{BX}{p}"+(f"?{urllib.parse.urlencode(pr)}" if pr else ""))
@@ -49,19 +47,25 @@ def pa(rows,m=1.0):
 
 def book_ex(ex,sym,cl,side="asks"):
     bk="a" if side=="asks" else "b"
-    if ex=="Binance":d=cfm(BN,f"/fapi/v1/depth?symbol={cl}&limit=500");return pa(d.get(side) if isinstance(d,dict) else None)
-    if ex=="Bybit":d=cfm(BY,f"/v5/market/orderbook?category=linear&symbol={cl}&limit=500");return pa(d.get("result",{}).get(bk) if isinstance(d,dict) and d.get("retCode")==0 else None)
-    if ex=="OKX":d=cf(f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400");return pa(next(iter(d["data"]),{}).get(side) if isinstance(d,dict) and d.get("code")=="0" and d.get("data") else None)
-    if ex=="Bitget":d=cf(f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150");return pa(d.get("data",{}).get(side) if isinstance(d,dict) and d.get("code")=="00000" else None)
+    if ex=="Bybit":
+        d=cf(f"{BY}/v5/market/orderbook?category=linear&symbol={cl}&limit=200")
+        return pa(d.get("result",{}).get(bk) if isinstance(d,dict) and d.get("retCode")==0 else None)
+    if ex=="OKX":
+        d=cf(f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=200")
+        return pa(next(iter(d["data"]),{}).get(side) if isinstance(d,dict) and d.get("code")=="0" and d.get("data") else None)
+    if ex=="Bitget":
+        d=cf(f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=100")
+        return pa(d.get("data",{}).get(side) if isinstance(d,dict) and d.get("code")=="00000" else None)
     if ex=="Gate":
-        gs=sym.replace("-","_");c=cf(f"{GT}/api/v4/futures/usdt/contracts/{gs}")
-        m=float(c.get("quanto_multiplier",1)) if isinstance(c,dict) and c.get("quanto_multiplier") else 1.0
-        d=cf(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100");return pa(d.get(side) if isinstance(d,dict) else None,m)
-    d=gbx("/openApi/swap/v2/quote/depth",{"symbol":sym,"limit":100});return pa(d.get(side) if isinstance(d,dict) else None)
+        gs=sym.replace("-","_")
+        d=cf(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100")
+        return pa(d.get(side) if isinstance(d,dict) else None)
+    d=gbx("/openApi/swap/v2/quote/depth",{"symbol":sym,"limit":100})
+    return pa(d.get(side) if isinstance(d,dict) else None)
 def fund_tag(sym,direction="SHORT"):
     cl,rt=sym.replace("-",""),list()
-    bd,by,bx=cfm(BN,f"/fapi/v1/premiumIndex?symbol={cl}"),cfm(BY,f"/v5/market/tickers?category=linear&symbol={cl}"),gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
-    if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
+    by=cf(f"{BY}/v5/market/tickers?category=linear&symbol={cl}")
+    bx=gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
     if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
         it=next(iter(by["result"]["list"]),{})
         if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime",0)),"Bybit"))
@@ -100,8 +104,8 @@ def depth_info(sym,ol,oh,pr,cs4,s1,direction="SHORT"):
     cl,tot,wl,ac=sym.replace("-",""),0.0,list(),list()
     side="asks" if direction=="SHORT" else "bids"
     slbl="продаж" if direction=="SHORT" else "покупок"
-    exs=("Binance","Bybit","OKX","Bitget","Gate","BingX")
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    exs=("Bybit","OKX","Bitget","Gate","BingX")
+    with ThreadPoolExecutor(max_workers=5) as pool:
         futs={ex:pool.submit(book_ex,ex,sym,cl,side) for ex in exs}
         for ex,fut in futs.items():
             a=fut.result()
@@ -115,7 +119,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1,direction="SHORT"):
     wt=f" (~{wm} мин торгов — <b>{wall_sz(wm)}</b>)" if wm>0 else ""
     bx=[e for w_u,_,r_t,s_h,e in wl if w_u>=5000 and (r_t>=2.0 or s_h>=0.2)];el="+".join(bx) if len(bx)>1 else ex
     if wu>=5000 and (rt>=2.0 or sh>=0.2):
-        time.sleep(1.5)
+        time.sleep(1.0)
         rem_a=book_ex(ex,sym,cl,side)
         rem=sum(u for p,u in rem_a if abs(p-wp)/wp<=0.0005)
         pct=min(100,int(rem/wu*100)) if rem_a else 0
@@ -303,6 +307,7 @@ def scan_sr_flip_and_sweeps(cs4,s1,csd,pr,bias="BOTH"):
     return out
 
 def check_ob(sym):
+    if time.time()-START_TS>210:return None
     res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":150})
     if not res or len(res)<35:return None
     cs4=sorted(res,key=lambda x:int(x["time"]))
@@ -335,7 +340,8 @@ def tg(txt):
         except Exception as e:print("TG error:",e)
 
 def main():
-    global BTC_4H
+    global BTC_4H,START_TS
+    START_TS=time.time()
     ERR.clear()
     rb=gbx("/openApi/swap/v3/quote/klines",{"symbol":"BTC-USDT","interval":"4h","limit":35})
     BTC_4H=sorted(rb,key=lambda x:int(x["time"])) if rb else list()
@@ -343,7 +349,7 @@ def main():
     if not cs:err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ";tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
-    res=[r for r in ThreadPoolExecutor(max_workers=20).map(check_ob,syms) if r]
+    res=[r for r in ThreadPoolExecutor(max_workers=10).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} пар (объём ≥$300K). Близких сетапов (до {MAX_DIST}%) на автономных от BTC монетах сейчас нет.");return
     res.sort(key=lambda x:(x["dist"]<=1.0,x["rrr"],x["vol"]),reverse=True)
     lines=[f"🎯 <b>СЕТАПЫ ВХОДА [OB/FVG + Зеркала + Свипы] (до {MAX_DIST}%, без BTC)</b> | Проверено {len(syms)} пар:\n"]
