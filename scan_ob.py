@@ -115,7 +115,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1,direction="SHORT"):
     wt=f" (~{wm} мин торгов — <b>{wall_sz(wm)}</b>)" if wm>0 else ""
     bx=[e for w_u,_,r_t,s_h,e in wl if w_u>=5000 and (r_t>=2.0 or s_h>=0.2)];el="+".join(bx) if len(bx)>1 else ex
     if wu>=5000 and (rt>=2.0 or sh>=0.2):
-        time.sleep(8)
+        time.sleep(1.5)
         rem_a=book_ex(ex,sym,cl,side)
         rem=sum(u for p,u in rem_a if abs(p-wp)/wp<=0.0005)
         pct=min(100,int(rem/wu*100)) if rem_a else 0
@@ -343,7 +343,7 @@ def main():
     if not cs:err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ";tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>");return
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
-    res=[r for r in ThreadPoolExecutor(max_workers=12).map(check_ob,syms) if r]
+    res=[r for r in ThreadPoolExecutor(max_workers=20).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} пар (объём ≥$300K). Близких сетапов (до {MAX_DIST}%) на автономных от BTC монетах сейчас нет.");return
     res.sort(key=lambda x:(x["dist"]<=1.0,x["rrr"],x["vol"]),reverse=True)
     lines=[f"🎯 <b>СЕТАПЫ ВХОДА [OB/FVG + Зеркала + Свипы] (до {MAX_DIST}%, без BTC)</b> | Проверено {len(syms)} пар:\n"]
