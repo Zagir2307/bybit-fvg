@@ -5,7 +5,7 @@ BOT=os.environ["BOT_TOKEN"].strip().strip("<>")
 if BOT.lower().startswith("bot"):BOT=BOT[3:].strip()
 CID=os.environ["CHAT_ID"].strip().strip("<>")
 REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
-MIN_VOL=200000.0
+MIN_VOL=300000.0
 FEE_PCT=0.1
 H="https://"
 BX=H+"open-api."+"bingx"+".com"
@@ -72,7 +72,6 @@ def fund_tag(sym,direction="SHORT"):
     if direction=="SHORT":
         return f"🚨 <b>Фандинг [{ex}] {round(fr,2)}%{ts} — риск сквиза!</b>" if fr<=-0.15 else (f"✅ Фандинг [{ex}] +{round(fr,3)}%{ts}" if fr>=0.03 else f"💰 Фандинг [{ex}] {round(fr,3)}%{ts}")
     return f"🚨 <b>Фандинг [{ex}] +{round(fr,2)}%{ts} — перегретый лонг!</b>" if fr>=0.15 else (f"✅ Фандинг [{ex}] {round(fr,3)}%{ts}" if fr<=-0.03 else f"💰 Фандинг [{ex}] {round(fr,3)}%{ts}")
-
 def calc_btc_corr(cs):
     if len(BTC_4H)<25 or len(cs)<25:return None
     bm={int(c["time"]):(float(c["close"])-float(c["open"]))/float(c["open"])*100 for c in BTC_4H[-25:] if float(c["open"])>0}
@@ -86,6 +85,7 @@ def btc_tag(cs):
     r=calc_btc_corr(cs)
     if r is None:return "🔗 Связь с BTC: нет данных"
     return f"✅ <b>Живёт своей жизнью</b> (корр. BTC: <b>{round(r,2)}</b>)"
+
 def vol_1h(s1,cs4,direction="SHORT"):
     qv=lambda c:float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"])
     if not s1 or len(s1)<6:return qv(cs4[-2])/240.0,"📊 1H объём: нет данных"
@@ -243,6 +243,7 @@ def check_tf_close(ks,direction,tf_lbl="5M"):
             desc="бычья свеча" if is_bull else "отбойный пин-бар снизу"
             return True,f"🕯 {tf_lbl} закрытие: <b>подтверждено ({desc})</b>"
     return False,""
+
 def find_senior_target(cs4,s1,entry,direction):
     for ks in (cs4,s1):
         if not ks or len(ks)<15:continue
@@ -263,16 +264,17 @@ def scan_mtf_zone(cs,cs4,s1,pr,hi,lo,direction,tf_name="15M"):
     cl=cs[:-1]
     max_dist=3.0 if tf_name in ("5M","15M") else 5.0
     buf=0.0025 if tf_name in ("5M","15M") else 0.004
-    for i in range(len(cl)-3,max(5,len(cl)-90),-1):
-        if float(cl[i]["high"])<=float(cl[i]["low"]) or i+2>=len(cl):continue
+    for i in range(len(cl)-4,max(5,len(cl)-90),-1):
+        after=cl[i+1:-2]
+        if not after or float(cl[i]["high"])<=float(cl[i]["low"]):continue
         lb=cl[max(0,i-10):i-2]
         if len(lb)<3:continue
         if direction=="SHORT":
             sh=max(float(cl[i]["high"]),float(cl[i-1]["high"]),float(cl[i-2]["high"]))
-            if sh<=max(float(c["high"]) for c in lb) or any(float(c["high"])>=sh*0.9995 for c in cl[i+1:-2]):continue
+            if sh<=max(float(c["high"]) for c in lb) or any(float(c["high"])>=sh*0.9995 for c in after):continue
             fk=next((k for k in range(i,min(i+6,len(cl)-2)) if float(cl[k+2]["high"])<float(cl[k]["low"])),None)
             is_fvg=fk is not None
-            if (sh-min(float(c["low"]) for c in cl[i+1:-2]))<atr*1.4:continue
+            if (sh-min(float(c["low"]) for c in after))<atr*1.4:continue
             obl_v=float(cl[fk]["low"]) if is_fvg else min(float(cl[i]["open"]),float(cl[i]["close"]))
             if ((sh-obl_v)/sh)>0.035:obl_v=min(float(cl[i]["open"]),float(cl[i]["close"]))
             swp=hi>sh;swp_pct=((hi-sh)/sh)*100 if swp else 0.0;dist_pct=((obl_v-pr)/pr)*100
@@ -282,10 +284,10 @@ def scan_mtf_zone(cs,cs4,s1,pr,hi,lo,direction,tf_name="15M"):
             risk,reward=(stop-entry)/entry,(entry-target)/entry
         else:
             sl=min(float(cl[i]["low"]),float(cl[i-1]["low"]),float(cl[i-2]["low"]))
-            if sl>=min(float(c["low"]) for c in lb) or any(float(c["low"])<=sl*1.0005 for c in cl[i+1:-2]):continue
+            if sl>=min(float(c["low"]) for c in lb) or any(float(c["low"])<=sl*1.0005 for c in after):continue
             fk=next((k for k in range(i,min(i+6,len(cl)-2)) if float(cl[k+2]["low"])>float(cl[k]["high"])),None)
             is_fvg=fk is not None
-            if (max(float(c["high"]) for c in cl[i+1:-2])-sl)<atr*1.4:continue
+            if (max(float(c["high"]) for c in after)-sl)<atr*1.4:continue
             obh_v=float(cl[fk]["high"]) if is_fvg else max(float(cl[i]["open"]),float(cl[i]["close"]))
             if ((obh_v-sl)/sl)>0.035:obh_v=max(float(cl[i]["open"]),float(cl[i]["close"]))
             swp=lo<sl;swp_pct=((sl-lo)/sl)*100 if swp else 0.0;dist_pct=((pr-obh_v)/pr)*100
@@ -302,38 +304,41 @@ def scan_mtf_zone(cs,cs4,s1,pr,hi,lo,direction,tf_name="15M"):
         st=f"🔥 <b>СВИП</b> зоны <code>{fmt(zl)}–{fmt(zh)}</code> (закол <b>{sgn}{round(swp_pct,2)}%</b>)" if swp else f"⏳ <b>КОРРЕКЦИЯ</b> к зоне <code>{fmt(zl)}–{fmt(zh)}</code> (до входа <b>{round(max(0.0,dist_pct),2)}%</b>)"
         return {"st":st,"md":md,"tf":tf_name,"ks":cs,"zl":zl,"zh":zh,"entry":entry,"stop":stop,"target":target,"rrr":rrr,"sl_pct":round(risk*100,2),"tp_pct":round(reward*100,1),"dist":0.0 if swp else max(0.0,dist_pct)}
     return None
-
 def check_ob(sym):
-    res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":350})
-    if not res or len(res)<35:return None
-    cs=sorted(res,key=lambda x:int(x["time"]))
-    r_btc=calc_btc_corr(cs)
-    if r_btc is None or r_btc>=0.35:return None
-    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":80})
-    if not r1 or len(r1)<25:return None
-    s1=sorted(r1,key=lambda x:int(x["time"]))
-    gk=lambda iv,lm:sorted(d,key=lambda x:int(x["time"])) if (d:=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":iv,"limit":lm})) and len(d)>=15 else list()
-    csd,csw,s30,s15,s5=gk("1d",180),gk("1w",80),gk("30m",60),gk("15m",80),gk("5m",80)
-    trends={"1D":get_trend(csd),"4H":get_trend(cs),"1H":get_trend(s1),"30M":get_trend(s30),"15M":get_trend(s15),"5M":get_trend(s5)}
-    if trends["4H"]=="NEUTRAL" or trends["1D"]!=trends["4H"]:return None
-    direction="LONG" if trends["4H"]=="UP" else "SHORT"
-    aligned=sum(1 for t,v in trends.items() if t!="1H" and v==trends["4H"])+(1 if trends["1H"] in ("UP","DOWN") else 0)
-    if aligned<3:return None
-    pr=float(cs[-1]["close"])
-    hl_of=lambda k:(max(float(k[-1]["high"]),float(k[-2]["high"])),min(float(k[-1]["low"]),float(k[-2]["low"]))) if len(k)>=2 else (pr,pr)
-    h5,l5=hl_of(s5);h15,l15=hl_of(s15);h1,l1=hl_of(s1)
-    base=scan_mtf_zone(s5,cs,s1,pr,h5,l5,direction,"5M") or scan_mtf_zone(s15,cs,s1,pr,h15,l15,direction,"15M") or scan_mtf_zone(s1,cs,s1,pr,h1,l1,direction,"1H")
-    if not base:return None
-    ok_tf,tf_note=check_tf_close(base["ks"],direction,base["tf"])
-    if base["dist"]<=1.2 and not ok_tf:return None
-    if not tf_note:tf_note=f"⏳ {base['tf']} закрытие: <b>ранний сигнал ({round(base['dist'],2)}% до OB)</b>"
-    obl,obh=base["zl"],base["zh"]
-    grade="Оценка A" if (aligned>=4 and base["rrr"]>=2.8) else "Оценка B"
-    extra=list()
-    uh4=unmit_levels(cs,obl,obh,direction,0.03)
-    if uh4:extra.append(f"📍 Уровень [4H] в пределах 3%: <code>{fmt(min(uh4) if direction=='SHORT' else max(uh4))}</code>")
-    dp,tot=depth_info(sym,obl,obh,pr,cs,s1,direction)
-    return {"s":disp_name(sym),"dir":direction,"grade":grade,"aligned":aligned,"tf":base["tf"],"st":base["st"],"md":base["md"],"obl":fmt(obl),"obh":fmt(obh),"entry":fmt(base["entry"]),"stop":fmt(base["stop"]),"target":fmt(base["target"]),"rrr":base["rrr"],"sl_pct":base["sl_pct"],"tp_pct":base["tp_pct"],"pr":fmt(pr),"h1":tf_note,"sc":senior_ctx(sym,csw,csd,obl,obh,pr,direction,extra),"bt":btc_tag(cs),"dp":dp,"vol":tot,"fr":fund_tag(sym,direction)}
+    try:
+        res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":350})
+        if not res or len(res)<35:return None
+        cs=sorted(res,key=lambda x:int(x["time"]))
+        r_btc=calc_btc_corr(cs)
+        if r_btc is None or r_btc>=0.35:return None
+        r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":80})
+        if not r1 or len(r1)<25:return None
+        s1=sorted(r1,key=lambda x:int(x["time"]))
+        gk=lambda iv,lm:sorted(d,key=lambda x:int(x["time"])) if (d:=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":iv,"limit":lm})) and len(d)>=15 else list()
+        csd,csw,s30,s15,s5=gk("1d",180),gk("1w",80),gk("30m",60),gk("15m",80),gk("5m",80)
+        trends={"1D":get_trend(csd),"4H":get_trend(cs),"1H":get_trend(s1),"30M":get_trend(s30),"15M":get_trend(s15),"5M":get_trend(s5)}
+        if trends["4H"]=="NEUTRAL" or trends["1D"]!=trends["4H"]:return None
+        direction="LONG" if trends["4H"]=="UP" else "SHORT"
+        aligned=sum(1 for t,v in trends.items() if t!="1H" and v==trends["4H"])+(1 if trends["1H"] in ("UP","DOWN") else 0)
+        if aligned<3:return None
+        pr=float(cs[-1]["close"])
+        hl_of=lambda k:(max(float(k[-1]["high"]),float(k[-2]["high"])),min(float(k[-1]["low"]),float(k[-2]["low"]))) if len(k)>=2 else (pr,pr)
+        h5,l5=hl_of(s5);h15,l15=hl_of(s15);h1,l1=hl_of(s1)
+        base=scan_mtf_zone(s5,cs,s1,pr,h5,l5,direction,"5M") or scan_mtf_zone(s15,cs,s1,pr,h15,l15,direction,"15M") or scan_mtf_zone(s1,cs,s1,pr,h1,l1,direction,"1H")
+        if not base:return None
+        ok_tf,tf_note=check_tf_close(base["ks"],direction,base["tf"])
+        if base["dist"]<=1.2 and not ok_tf:return None
+        if not tf_note:tf_note=f"⏳ {base['tf']} закрытие: <b>ранний сигнал ({round(base['dist'],2)}% до OB)</b>"
+        obl,obh=base["zl"],base["zh"]
+        grade="Оценка A" if (aligned>=4 and base["rrr"]>=2.8) else "Оценка B"
+        extra=list()
+        uh4=unmit_levels(cs,obl,obh,direction,0.03)
+        if uh4:extra.append(f"📍 Уровень [4H] в пределах 3%: <code>{fmt(min(uh4) if direction=='SHORT' else max(uh4))}</code>")
+        dp,tot=depth_info(sym,obl,obh,pr,cs,s1,direction)
+        return {"s":disp_name(sym),"dir":direction,"grade":grade,"aligned":aligned,"tf":base["tf"],"st":base["st"],"md":base["md"],"obl":fmt(obl),"obh":fmt(obh),"entry":fmt(base["entry"]),"stop":fmt(base["stop"]),"target":fmt(base["target"]),"rrr":base["rrr"],"sl_pct":base["sl_pct"],"tp_pct":base["tp_pct"],"pr":fmt(pr),"h1":tf_note,"sc":senior_ctx(sym,csw,csd,obl,obh,pr,direction,extra),"bt":btc_tag(cs),"dp":dp,"vol":tot,"fr":fund_tag(sym,direction)}
+    except Exception as e:
+        ERR.append(f"{sym}: {e}")
+        return None
 
 def tg(txt):
     u=f"{TG}/bot{BOT}/sendMessage";ch,cur=list(),""
@@ -355,9 +360,9 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=12).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} крипто-пар [1D/4H + 5M/15M/1H] (объём ≥200K). Свежих MTF-сетапов на автономных от BTC монетах сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} крипто-пар [1D/4H + 5M/15M/1H] (объём ≥300K). Свежих MTF-сетапов на автономных от BTC монетах сейчас нет.");return
     res.sort(key=lambda x:(x["grade"]=="Оценка A",x["rrr"],x["vol"]),reverse=True)
-    lines=[f"🎯 <b>[КРИПТА] MTF OB/FVG [5M/15M/1H по тренду 4H]</b> (проверено {len(syms)} пар):\n"]
+    lines=[f"🎯 <b>[КРИПТА] MTF OB/FVG [5M/15M/1H по тренду 1D/4H]</b> (проверено {len(syms)} пар):\n"]
     for r in res:
         db="🟢 <b>ДЛИННЫЙ (LONG)</b>" if r["dir"]=="LONG" else "🔴 <b>КОРОТКИЙ (SHORT)</b>"
         lines.append(f"• <b>{r['s']} [{r['tf']}]</b> | {db} | <b>{r['grade']}</b> ({r['aligned']}/6 ТФ)\n  {r['st']} (цена: <code>{r['pr']}</code>)\n  {r['md']}\n  📍 Вход: <code>{r['entry']}</code> | Стоп: <code>{r['stop']}</code> (-{r['sl_pct']}%) | Цель [4H]: <code>{r['target']}</code> (+{r['tp_pct']}%) | <b>RRR: {r['rrr']}</b>\n  {r['h1']}\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────")
