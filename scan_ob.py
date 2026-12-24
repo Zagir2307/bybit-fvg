@@ -9,8 +9,8 @@ REL = os.environ.get("RELAY_URL", "").strip().rstrip("/")
 
 MIN_VOL = 300000.0
 FEE_PCT = 0.1
-MAX_BTC_CORR = 0.38
-MAX_DIST_PCT = 3.0
+MAX_BTC_CORR = 0.35
+MAX_DIST_PCT = 4.5
 
 H = "https://"
 BX = H + "open-api." + "bingx" + ".com"
@@ -198,14 +198,24 @@ def calc_atr(cs, n=20):
     ]
     return sum(trs) / len(trs) if trs else 0.0
 
-def get_trend(cs):
-    if not cs or len(cs) < 25:
+def get_trend(cs, check_flat=False):
+    if not cs or len(cs) < 30:
         return "NEUTRAL"
     cl = cs[:-1]
     closes = [float(c["close"]) for c in cl]
     last_c = closes[-1]
     ema20 = sum(closes[-20:]) / 20
+    ema20_prev = sum(closes[-25:-5]) / 20
     ema50 = sum(closes[-50:]) / len(closes[-50:])
+
+    # Анти-флэт фильтр: отсекаем плоский пилящий боковик (как было у FUSDT)
+    if check_flat:
+        hi20 = max(float(c["high"]) for c in cl[-20:])
+        lo20 = min(float(c["low"]) for c in cl[-20:])
+        rng_pct = ((hi20 - lo20) / lo20) * 100 if lo20 > 0 else 0.0
+        slope_pct = abs((ema20 - ema20_prev) / ema20_prev) * 100 if ema20_prev > 0 else 0.0
+        if rng_pct < 5.0 or slope_pct < 0.8:
+            return "NEUTRAL"
 
     highs, lows = [], []
     for i in range(2, len(cl) - 2):
@@ -222,11 +232,26 @@ def get_trend(cs):
             return "UP"
         if lh and ll and last_c < ema20:
             return "DOWN"
-    if last_c > ema20 and ema20 >= ema50 * 0.995:
+    if last_c > ema20 > ema20_prev and ema20 >= ema50 * 0.995:
         return "UP"
-    if last_c < ema20 and ema20 <= ema50 * 1.005:
+    if last_c < ema20 < ema20_prev and ema20 <= ema50 * 1.005:
         return "DOWN"
     return "NEUTRAL"
+
+def detect_pump_dump(s1, cs4):
+    # Определяем резкий памп или дамп для контртрендового входа от старшего OB (как BMTUSDT)
+    if not s1 or len(s1) < 15:
+        return None
+    pr = float(s1[-1]["close"])
+    lo12 = min(float(c["low"]) for c in s1[-12:])
+    hi12 = max(float(c["high"]) for c in s1[-12:])
+    pump_pct = ((pr - lo12) / lo12) * 100 if lo12 > 0 else 0.0
+    dump_pct = ((hi12 - pr) / hi12) * 100 if hi12 > 0 else 0.0
+    if pump_pct >= 8.0:
+        return "SHORT"
+    if dump_pct >= 8.0:
+        return "LONG"
+    return None
 
 def find_target_zone(cs, entry, direction):
     if not cs or len(cs) < 20:
@@ -255,7 +280,7 @@ def find_target_zone(cs, entry, direction):
             return max(cands) if len(cands) == 1 else sorted(cands)[len(cands) // 2], "ОБ"
         return max(float(c["high"]) for c in cl[-50:]), "Ликвидность"
 
-def scan_zone(cs, pr, direction, tf_name):
+def scan_zone(cs, pr, direction, tf_name, mode="TREND"):
     if not cs or len(cs) < 30 or pr <= 0:
         return None
     atr = calc_atr(cs)
@@ -264,9 +289,10 @@ def scan_zone(cs, pr, direction, tf_name):
     cl = cs[:-1]
     hi = max(float(cs[-1]["high"]), float(cs[-2]["high"]))
     lo = min(float(cs[-1]["low"]), float(cs[-2]["low"]))
-    max_sl = 4.5 if tf_name == "D" else 2.5
+    max_sl = 4.5 if tf_name == "D" else 3.0
+    min_imp = 2.0 if mode == "REVERSAL" else 1.8
 
-    for i in range(len(cl) - 4, max(5, len(cl) - 100), -1):
+    for i in range(len(cl) - 4, max(5, len(cl) - 120), -1):
         if float(cl[i]["high"]) <= float(cl[i]["low"]) or i + 2 >= len(cl):
             continue
         lb = cl[max(0, i - 12):i - 2]
@@ -280,17 +306,17 @@ def scan_zone(cs, pr, direction, tf_name):
             fk = next((k for k in range(i, min(i + 7, len(cl) - 2)) if float(cl[k + 2]["high"]) < float(cl[k]["low"])), None)
             is_fvg = fk is not None
             impulse = (sh - min(float(c["low"]) for c in cl[i + 1:-2])) / atr
-            if impulse < 1.8:
+            if impulse < min_imp:
                 continue
             obl_v = float(cl[fk]["low"]) if is_fvg else min(float(cl[i]["open"]), float(cl[i]["close"]))
-            if ((sh - obl_v) / sh) > 0.03:
+            if ((sh - obl_v) / sh) > 0.035:
                 obl_v = min(float(cl[i]["open"]), float(cl[i]["close"]))
             swp = hi > sh
             swp_pct = ((hi - sh) / sh) * 100 if swp else 0.0
             dist_pct = ((obl_v - pr) / pr) * 100
-            if (swp and (swp_pct > 0.5 or pr > sh * 1.002)) or (not swp and (dist_pct > MAX_DIST_PCT or pr > sh * 1.001)):
+            if (swp and (swp_pct > 0.6 or pr > sh * 1.003)) or (not swp and (dist_pct > MAX_DIST_PCT or pr > sh * 1.001)):
                 continue
-            entry, stop = obl_v, sh * 1.002
+            entry, stop = obl_v, sh * 1.003
             zl, zh = obl_v, sh
             target, t_type = find_target_zone(cs, entry, "SHORT")
             if not target or target >= entry:
@@ -303,17 +329,17 @@ def scan_zone(cs, pr, direction, tf_name):
             fk = next((k for k in range(i, min(i + 7, len(cl) - 2)) if float(cl[k + 2]["low"]) > float(cl[k]["high"])), None)
             is_fvg = fk is not None
             impulse = (max(float(c["high"]) for c in cl[i + 1:-2]) - sl) / atr
-            if impulse < 1.8:
+            if impulse < min_imp:
                 continue
             obh_v = float(cl[fk]["high"]) if is_fvg else max(float(cl[i]["open"]), float(cl[i]["close"]))
-            if ((obh_v - sl) / sl) > 0.03:
+            if ((obh_v - sl) / sl) > 0.035:
                 obh_v = max(float(cl[i]["open"]), float(cl[i]["close"]))
             swp = lo < sl
             swp_pct = ((sl - lo) / sl) * 100 if swp else 0.0
             dist_pct = ((pr - obh_v) / pr) * 100
-            if (swp and (swp_pct > 0.5 or pr < sl * 0.998)) or (not swp and (dist_pct > MAX_DIST_PCT or pr < sl * 0.999)):
+            if (swp and (swp_pct > 0.6 or pr < sl * 0.997)) or (not swp and (dist_pct > MAX_DIST_PCT or pr < sl * 0.999)):
                 continue
-            entry, stop = obh_v, sl * 0.998
+            entry, stop = obh_v, sl * 0.997
             zl, zh = sl, obh_v
             target, t_type = find_target_zone(cs, entry, "LONG")
             if not target or target <= entry:
@@ -327,9 +353,9 @@ def scan_zone(cs, pr, direction, tf_name):
         if rrr < 1.6:
             continue
 
-        if is_fvg and impulse >= 2.5:
+        if is_fvg and impulse >= 2.6:
             z_rank = "A+"
-        elif is_fvg or impulse >= 2.1:
+        elif is_fvg or impulse >= 2.2:
             z_rank = "A"
         else:
             z_rank = "B+"
@@ -337,6 +363,7 @@ def scan_zone(cs, pr, direction, tf_name):
         z_type = "ОБ + FVG" if is_fvg else "ОБ"
         dist_clean = 0.0 if swp else round(max(0.0, dist_pct), 1)
         return {
+            "mode": mode,
             "tf": tf_name,
             "zl": zl,
             "zh": zh,
@@ -372,50 +399,61 @@ def check_ob(sym):
     gk = lambda iv, lm: sorted(d, key=lambda x: int(x["time"])) if (d := gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": iv, "limit": lm})) and len(d) >= 25 else []
     csd, s30, s15, s5 = gk("1d", 150), gk("30m", 70), gk("15m", 70), gk("5m", 70)
 
+    pr = float(cs[-1]["close"])
+    cands = []
+    aligned = 0
+
+    # 1. Режим РАЗВОРОТ (памп/дамп >= 8% к старшему нетронутому OB, как на BMTUSDT)
+    rev_dir = detect_pump_dump(s1, cs)
+    if rev_dir:
+        for tf_k, klines in (("1 час", s1), ("4 часа", cs)):
+            z = scan_zone(klines, pr, rev_dir, tf_k, mode="REVERSAL")
+            if z:
+                cands.append(z)
+
+    # 2. Режим ПО ТРЕНДУ (с анти-флэт фильтром, отсекающим вялые боковики)
     trends = {
-        "D": get_trend(csd),
-        "4H": get_trend(cs),
-        "1H": get_trend(s1),
-        "30M": get_trend(s30),
-        "15M": get_trend(s15),
-        "5M": get_trend(s5),
+        "D": get_trend(csd, check_flat=False),
+        "4H": get_trend(cs, check_flat=True),
+        "1H": get_trend(s1, check_flat=True),
+        "30M": get_trend(s30, check_flat=False),
+        "15M": get_trend(s15, check_flat=False),
+        "5M": get_trend(s5, check_flat=False),
     }
 
     up_cnt = sum(1 for t in trends.values() if t == "UP")
     dn_cnt = sum(1 for t in trends.values() if t == "DOWN")
 
-    if up_cnt >= 4 and trends["D"] != "DOWN" and trends["4H"] != "DOWN":
-        direction, aligned = "LONG", up_cnt
-    elif dn_cnt >= 4 and trends["D"] != "UP" and trends["4H"] != "UP":
-        direction, aligned = "SHORT", dn_cnt
-    else:
-        return None
+    tr_dir = None
+    if up_cnt >= 4 and trends["D"] != "DOWN" and trends["4H"] == "UP":
+        tr_dir, aligned = "LONG", up_cnt
+    elif dn_cnt >= 4 and trends["D"] != "UP" and trends["4H"] == "DOWN":
+        tr_dir, aligned = "SHORT", dn_cnt
 
-    if (direction == "LONG" and trends["1H"] != "UP") or (direction == "SHORT" and trends["1H"] != "DOWN"):
-        tf_list = (("4 часа", cs), ("D", csd))
-    else:
-        tf_list = (("1 час", s1), ("4 часа", cs), ("D", csd))
+    if tr_dir:
+        tf_list = (("4 часа", cs), ("D", csd)) if trends["1H"] != trends["4H"] else (("1 час", s1), ("4 часа", cs), ("D", csd))
+        for tf_k, klines in tf_list:
+            z = scan_zone(klines, pr, tr_dir, tf_k, mode="TREND")
+            if z:
+                cands.append(z)
 
-    pr = float(cs[-1]["close"])
-
-    cands = []
-    for tf_k, klines in tf_list:
-        z = scan_zone(klines, pr, direction, tf_k)
-        if z:
-            cands.append(z)
     if not cands:
         return None
 
-    cands.sort(key=lambda x: (x["dist_pct"] <= 1.0, x["rrr"]), reverse=True)
+    cands.sort(key=lambda x: (x["dist_pct"] <= 1.5, x["rrr"]), reverse=True)
     best = cands[0]
+    direction = rev_dir if best["mode"] == "REVERSAL" else tr_dir
+    if best["mode"] == "REVERSAL":
+        aligned = sum(1 for t in trends.values() if t == ("UP" if direction == "LONG" else "DOWN"))
 
     dp, tot = depth_info(sym, best["zl"], best["zh"], pr, cs, s1, direction)
     fr = fund_tag(sym, direction)
 
-    grade = "Оценка A" if (aligned >= 5 and best["z_rank"] in ("A+", "A") and best["rrr"] >= 2.2) else "Оценка B"
+    grade = "Оценка A" if (best["z_rank"] in ("A+", "A") and best["rrr"] >= 2.2) else "Оценка B"
 
     return {
         "s": sym.replace("-", ""),
+        "mode": best["mode"],
         "dir": direction,
         "grade": grade,
         "aligned": aligned,
@@ -486,14 +524,15 @@ def main():
 
     res = [r for r in ThreadPoolExecutor(max_workers=12).map(check_ob, syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} пар (корр. с BTC &lt; {MAX_BTC_CORR}). Подходящих трендовых сетапов в пределах {MAX_DIST_PCT}% сейчас нет.")
+        tg(f"Проверено {len(syms)} пар (корр. с BTC &lt; {MAX_BTC_CORR}). Активных трендовых или разворотных сетапов (в пределах {MAX_DIST_PCT}%) сейчас нет.")
         return
 
-    res.sort(key=lambda x: (x["grade"] == "Оценка A", x["vol"] > 0, x["aligned"], x["rrr"]), reverse=True)
+    res.sort(key=lambda x: (x["grade"] == "Оценка A", x["vol"] > 0, x["rrr"]), reverse=True)
 
     lines = [f"📊 <b>ПОДБОРКА НАСТРОЕК (автономные от BTC, корр. &lt; {MAX_BTC_CORR})</b>\nПроверено {len(syms)} пар | Найдено: {len(res)}\n"]
     for r in res:
         d_badge = "🟢 <b>Длинный</b>" if r["dir"] == "LONG" else "🔴 <b>Короткий</b>"
+        m_badge = "🔄 <b>РАЗВОРОТ (Памп/Дамп)</b>" if r["mode"] == "REVERSAL" else "📈 <b>ПО ТРЕНДУ</b>"
         z_word = "спроса" if r["dir"] == "LONG" else "предложения"
         cat_word = "класса А" if r["grade"] == "Оценка A" else "категории В"
         if r["swp"]:
@@ -506,10 +545,10 @@ def main():
         fr_line = f"\n  {r['fr']}" if r["fr"] else ""
 
         lines.append(
-            f"<b>{r['s']}</b> | {d_badge} | <b>{r['grade']}</b>\n"
-            f"⏱ ТФ: <b>[{r['tf']}]</b> | Подтверждение: <b>{r['aligned']} из 6 ТФ</b> | 📏 Дистанция: <b>{r['dist_pct']}%</b>\n"
+            f"<b>{r['s']}</b> | {d_badge} | {m_badge} | <b>{r['grade']}</b>\n"
+            f"⏱ ТФ: <b>[{r['tf']}]</b> | Совпадение ТФ: <b>{r['aligned']}/6</b> | 📏 Дистанция: <b>{r['dist_pct']}%</b>\n"
             f"📥 Запись: <code>{r['entry']}</code> | 🛑 Стоп: <code>{r['stop']}</code> | 🎯 Цель: <code>{r['target']}</code> | <b>RRR: {r['rrr']}</b>\n"
-            f"📝 Зона {z_word} {cat_word} ({r['z_type']} [{r['z_rank']}]) по тренду ({r['aligned']}/6 ТФ), {entry_info}, стоп-лосс {r['sl_pct']}%, RRR {r['rrr']} после вычета комиссий.\n"
+            f"📝 Зона {z_word} {cat_word} ({r['z_type']} [{r['z_rank']}]), {entry_info}, стоп-лосс {r['sl_pct']}%, RRR {r['rrr']} после вычета комиссий.\n"
             f"🎯 Целевая зона: {r['t_type']} | 🔗 Корр. BTC: <b>{r['r_btc']}</b> (цена: <code>{r['pr']}</code>)\n"
             f"  {r['dp']}{fr_line}\n"
             f"────────────────────"
