@@ -12,12 +12,18 @@ FEE_PCT = 0.1
 MAX_BTC_CORR = 0.35
 MAX_DIST_PCT = 3.0
 
-BX = "https://open-api." + "bingx" + ".com"
-TG = "https://api." + "telegram" + ".org"
-HDR = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+H = "https://"
+BX = H + "open-api." + "bingx" + ".com"
+BN = [H + f"fapi{i}." + "binance" + ".com" for i in ("", "1", "2", "3", "4")]
+BY = [H + "api." + "bybit" + ".com", H + "api." + "bytick" + ".com"]
+OKX = H + "www." + "okx" + ".com"
+BG = H + "api." + "bitget" + ".com"
+GT = H + "api." + "gateio" + ".ws"
+TG = H + "api." + "telegram" + ".org"
 
 fmt = lambda v: f"{v:.8g}"
 ERR, BTC_4H = [], []
+HDR = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 
 def fj(u, r=2):
     for i in range(r):
@@ -32,10 +38,141 @@ def cf(u):
     d = fj(f"{REL}?url={urllib.parse.quote(u, safe='')}", 2) if REL else None
     return d if d else fj(u, 2)
 
+def cfm(hs, p):
+    for h in hs:
+        d = cf(f"{h}{p}")
+        if (isinstance(d, list) and d) or (isinstance(d, dict) and (d.get("asks") or d.get("bids") or d.get("retCode") == 0 or "lastFundingRate" in d)):
+            return d
+
 def gbx(p, pr=None):
     d = cf(f"{BX}{p}" + (f"?{urllib.parse.urlencode(pr)}" if pr else ""))
     return d["data"] if isinstance(d, dict) and d.get("code") == 0 else None
 
+def pa(rows, m=1.0):
+    out = []
+    for x in rows or []:
+        if isinstance(x, dict):
+            p, q = float(x["p"]), float(x["s"])
+        else:
+            it = iter(x)
+            p, q = float(next(it)), float(next(it))
+        if p > 0 and q > 0:
+            out.append((p, p * q * m))
+    return out
+def book_ex(ex, sym, cl, side="asks"):
+    bk = "a" if side == "asks" else "b"
+    if ex == "Binance":
+        d = cfm(BN, f"/fapi/v1/depth?symbol={cl}&limit=500")
+        return pa(d.get(side) if isinstance(d, dict) else None)
+    if ex == "Bybit":
+        d = cfm(BY, f"/v5/market/orderbook?category=linear&symbol={cl}&limit=500")
+        return pa(d.get("result", {}).get(bk) if isinstance(d, dict) and d.get("retCode") == 0 else None)
+    if ex == "OKX":
+        d = cf(f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400")
+        return pa(next(iter(d["data"]), {}).get(side) if isinstance(d, dict) and d.get("code") == "0" and d.get("data") else None)
+    if ex == "Bitget":
+        d = cf(f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150")
+        return pa(d.get("data", {}).get(side) if isinstance(d, dict) and d.get("code") == "00000" else None)
+    if ex == "Gate":
+        gs = sym.replace("-", "_")
+        c = cf(f"{GT}/api/v4/futures/usdt/contracts/{gs}")
+        m = float(c.get("quanto_multiplier", 1)) if isinstance(c, dict) and c.get("quanto_multiplier") else 1.0
+        d = cf(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100")
+        return pa(d.get(side) if isinstance(d, dict) else None, m)
+    d = gbx("/openApi/swap/v2/quote/depth", {"symbol": sym, "limit": 100})
+    return pa(d.get(side) if isinstance(d, dict) else None)
+
+def fund_tag(sym, direction="SHORT"):
+    cl, rt = sym.replace("-", ""), []
+    bd = cfm(BN, f"/fapi/v1/premiumIndex?symbol={cl}")
+    by = cfm(BY, f"/v5/market/tickers?category=linear&symbol={cl}")
+    bx = gbx("/openApi/swap/v2/quote/premiumIndex", {"symbol": sym})
+    if isinstance(bd, dict) and "lastFundingRate" in bd:
+        rt.append((float(bd["lastFundingRate"]) * 100, int(bd.get("nextFundingTime", 0)), "Binance"))
+    if isinstance(by, dict) and by.get("retCode") == 0 and by.get("result", {}).get("list"):
+        it = next(iter(by["result"]["list"]), {})
+        if it.get("fundingRate"):
+            rt.append((float(it["fundingRate"]) * 100, int(it.get("nextFundingTime", 0)), "Bybit"))
+    if isinstance(bx, dict) and "lastFundingRate" in bx:
+        rt.append((float(bx["lastFundingRate"]) * 100, int(bx.get("nextFundingTime", 0)), "BingX"))
+    if not rt:
+        return ""
+    fr, nxt, ex = min(rt) if direction == "SHORT" else max(rt)
+    nw = time.time() * 1000
+    nx = [max(0, int((t - nw) / 60000)) for _, t, _ in rt if t > nw]
+    ml = min(nx) if nx else (max(0, int((nxt - nw) / 60000)) if nxt > 0 else 0)
+    ts = f" (через {ml} мин)" if nx or nxt > 0 else ""
+    if direction == "SHORT":
+        return f"🚨 <b>Фандинг [{ex}] {round(fr, 2)}%{ts} — риск сквиза!</b>" if fr <= -0.15 else (f"✅ Фандинг [{ex}] +{round(fr, 3)}%{ts}" if fr >= 0.03 else f"💰 Фандинг [{ex}] {round(fr, 3)}%{ts}")
+    return f"🚨 <b>Фандинг [{ex}] +{round(fr, 2)}%{ts} — перегретый лонг!</b>" if fr >= 0.15 else (f"✅ Фандинг [{ex}] {round(fr, 3)}%{ts}" if fr <= -0.03 else f"💰 Фандинг [{ex}] {round(fr, 3)}%{ts}")
+
+def vol_1h(s1, cs4, direction="SHORT"):
+    qv = lambda c: float(c.get("quoteVolume", 0)) or float(c.get("volume", 0)) * float(c["close"])
+    if not s1 or len(s1) < 6:
+        return qv(cs4[-2]) / 240.0, "📊 1H объём: нет данных"
+    cl = s1[:-1]
+    base = cl[:-3] if len(cl) >= 6 else cl[:-1]
+    ab = max(1.0, sum(qv(c) for c in base) / len(base) if base else 1.0)
+    rec3 = cl[-3:]
+    ar = sum(qv(c) for c in rec3) / len(rec3)
+    cp = qv(s1[-1]) * (60.0 / max(5, int((time.time() % 3600) / 60)))
+    bv = [qv(c) for c in rec3 + [s1[-1]] if (float(c["close"]) > float(c["open"]) if direction == "SHORT" else float(c["close"]) < float(c["open"]))]
+    mb = max(bv) / ab if bv else 0.0
+    rt = round(max(ar, cp, mb * ab) / ab, 2)
+    um = max(ar, ab) / 60.0
+    if rt >= 1.8 or mb >= 2.0:
+        return um, f"🚨 <b>1H объём x{rt} — ВЫСОКИЙ РИСК ПРОБОЯ OB!</b>"
+    if rt >= 1.25:
+        return um, f"⚡ 1H объём x{rt} — напор на зону повышен"
+    return um, f"🛡 1H объём x{rt} — напор слабый (пробой маловероятен)"
+
+def wall_sz(m):
+    return "ОГРОМНАЯ" if m >= 10 else ("КРУПНАЯ" if m >= 3 else ("СРЕДНЯЯ" if m >= 1 else "МЕЛКАЯ"))
+
+def depth_info(sym, ol, oh, pr, cs4, s1, direction="SHORT"):
+    cl, tot, wl, ac = sym.replace("-", ""), 0.0, [], []
+    side = "asks" if direction == "SHORT" else "bids"
+    slbl = "продаж" if direction == "SHORT" else "покупок"
+    exs = ("Binance", "Bybit", "OKX", "Bitget", "Gate", "BingX")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = {ex: pool.submit(book_ex, ex, sym, cl, side) for ex in exs}
+        for ex, fut in futs.items():
+            a = fut.result()
+            if not a:
+                continue
+            ac.append(ex)
+            av = sum(u for _, u in a) / len(a)
+            io = [(p, u) for p, u in a if ol * 0.998 <= p <= oh * 1.005]
+            if io:
+                zs = sum(u for _, u in io)
+                tot += zs
+                wu, wp = max((u, p) for p, u in io)
+                wl.append((wu, wp, wu / av if av > 0 else 0, wu / zs if zs > 0 else 0, ex))
+    um, v1h = vol_1h(s1, cs4, direction)
+    exl = "/".join(ac) or "нет связи"
+    if not wl:
+        return f"🧱 В OB стен нет\n  {v1h}\n  🌐 Биржи: {exl}", 0.0
+    wl.sort(reverse=True)
+    wu, wp, rt, sh, ex = next(iter(wl))
+    em = round(tot / um, 1) if um > 0 else 0
+    wm = round(wu / um, 1) if um > 0 else 0
+    et = f"~{em} мин — <b>БЕТОН</b>" if em >= 5.0 else (f"~{em} мин" if em > 0 else "н/д")
+    wt = f" (~{wm} мин торгов — <b>{wall_sz(wm)}</b>)" if wm > 0 else ""
+    bx = [e for w_u, _, r_t, s_h, e in wl if w_u >= 5000 and (r_t >= 2.0 or s_h >= 0.2)]
+    el = "+".join(bx) if len(bx) > 1 else ex
+    if wu >= 5000 and (rt >= 2.0 or sh >= 0.2):
+        time.sleep(15)
+        rem_a = book_ex(ex, sym, cl, side)
+        rem = sum(u for p, u in rem_a if abs(p - wp) / wp <= 0.0005)
+        pct = min(100, int(rem / wu * 100)) if rem_a else 0
+        if rem >= wu * 0.6:
+            td = cfm(BN, f"/fapi/v1/aggTrades?symbol={cl}&limit=200") if abs(wp - pr) / pr <= 0.005 else None
+            bv = sum(float(t["p"]) * float(t["q"]) for t in td if (not t.get("m") if direction == "SHORT" else t.get("m")) and abs(float(t["p"]) - wp) / wp <= 0.002) if isinstance(td, list) else 0
+            tr = f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv >= 5000 else ""
+            pf = "🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx) > 1 else "🧱 <b>СТЕНА"
+            return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас {slbl} в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt, 1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}", tot
+        return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}", max(0.0, tot - wu)
+    return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас {slbl} в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}", tot
 def calc_btc_corr(cs):
     if len(BTC_4H) < 25 or len(cs) < 25:
         return None
@@ -48,6 +185,7 @@ def calc_btc_corr(cs):
     dx = sum((x - mx) ** 2 for x, _ in pr)
     dy = sum((y - my) ** 2 for _, y in pr)
     return sum((x - mx) * (y - my) for x, y in pr) / ((dx * dy) ** 0.5) if dx > 0 and dy > 0 else 0.0
+
 def calc_atr(cs, n=20):
     sub = cs[-n - 1:-1] if len(cs) > n + 1 else cs[:-1]
     trs = [
@@ -116,6 +254,7 @@ def find_target_zone(cs, entry, direction):
         if cands:
             return max(cands) if len(cands) == 1 else sorted(cands)[len(cands) // 2], "ОБ"
         return max(float(c["high"]) for c in cl[-50:]), "Ликвидность"
+
 def scan_zone(cs, pr, direction, tf_name):
     if not cs or len(cs) < 30 or pr <= 0:
         return None
@@ -152,6 +291,7 @@ def scan_zone(cs, pr, direction, tf_name):
             if (swp and (swp_pct > 0.5 or pr > sh * 1.002)) or (not swp and (dist_pct > MAX_DIST_PCT or pr > sh * 1.001)):
                 continue
             entry, stop = obl_v, sh * 1.002
+            zl, zh = obl_v, sh
             target, t_type = find_target_zone(cs, entry, "SHORT")
             if not target or target >= entry:
                 continue
@@ -174,6 +314,7 @@ def scan_zone(cs, pr, direction, tf_name):
             if (swp and (swp_pct > 0.5 or pr < sl * 0.998)) or (not swp and (dist_pct > MAX_DIST_PCT or pr < sl * 0.999)):
                 continue
             entry, stop = obh_v, sl * 0.998
+            zl, zh = sl, obh_v
             target, t_type = find_target_zone(cs, entry, "LONG")
             if not target or target <= entry:
                 continue
@@ -197,6 +338,8 @@ def scan_zone(cs, pr, direction, tf_name):
         dist_clean = 0.0 if swp else round(max(0.0, dist_pct), 1)
         return {
             "tf": tf_name,
+            "zl": zl,
+            "zh": zh,
             "entry": entry,
             "stop": stop,
             "target": target,
@@ -227,9 +370,7 @@ def check_ob(sym):
     s1 = sorted(r1, key=lambda x: int(x["time"]))
 
     gk = lambda iv, lm: sorted(d, key=lambda x: int(x["time"])) if (d := gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": iv, "limit": lm})) and len(d) >= 25 else []
-    csw, csd, s30, s15, s5 = gk("1w", 80), gk("1d", 150), gk("30m", 70), gk("15m", 70), gk("5m", 70)
-
-    w_trend = get_trend(csw)
+    csd, s30, s15, s5 = gk("1d", 150), gk("30m", 70), gk("15m", 70), gk("5m", 70)
 
     trends = {
         "D": get_trend(csd),
@@ -243,20 +384,16 @@ def check_ob(sym):
     up_cnt = sum(1 for t in trends.values() if t == "UP")
     dn_cnt = sum(1 for t in trends.values() if t == "DOWN")
 
-    if trends["D"] == "UP" and trends["4H"] == "UP" and w_trend != "DOWN":
+    if up_cnt >= 4 and trends["D"] != "DOWN" and trends["4H"] != "DOWN":
         direction, aligned = "LONG", up_cnt
-        h1_pullback = (trends["1H"] != "UP")
-    elif trends["D"] == "DOWN" and trends["4H"] == "DOWN" and w_trend != "UP":
+    elif dn_cnt >= 4 and trends["D"] != "UP" and trends["4H"] != "UP":
         direction, aligned = "SHORT", dn_cnt
-        h1_pullback = (trends["1H"] != "DOWN")
     else:
         return None
 
-    if h1_pullback:
+    if (direction == "LONG" and trends["1H"] != "UP") or (direction == "SHORT" and trends["1H"] != "DOWN"):
         tf_list = (("4 часа", cs), ("D", csd))
     else:
-        if aligned < 4:
-            return None
         tf_list = (("1 час", s1), ("4 часа", cs), ("D", csd))
 
     pr = float(cs[-1]["close"])
@@ -272,6 +409,9 @@ def check_ob(sym):
     cands.sort(key=lambda x: (x["dist_pct"] <= 1.0, x["rrr"]), reverse=True)
     best = cands[0]
 
+    dp, tot = depth_info(sym, best["zl"], best["zh"], pr, cs, s1, direction)
+    fr = fund_tag(sym, direction)
+
     grade = "Оценка A" if (aligned >= 5 and best["z_rank"] in ("A+", "A") and best["rrr"] >= 2.2) else "Оценка B"
 
     return {
@@ -279,8 +419,6 @@ def check_ob(sym):
         "dir": direction,
         "grade": grade,
         "aligned": aligned,
-        "w_trend": w_trend,
-        "h1_pullback": h1_pullback,
         "tf": best["tf"],
         "entry": fmt(best["entry"]),
         "stop": fmt(best["stop"]),
@@ -296,6 +434,9 @@ def check_ob(sym):
         "swp_pct": best["swp_pct"],
         "r_btc": round(r_btc, 2),
         "pr": fmt(pr),
+        "dp": dp,
+        "vol": tot,
+        "fr": fr,
     }
 
 def tg(txt):
@@ -343,12 +484,12 @@ def main():
         and (not vm or vm.get(c["symbol"], 0) >= MIN_VOL)
     ]
 
-    res = [r for r in ThreadPoolExecutor(max_workers=14).map(check_ob, syms) if r]
+    res = [r for r in ThreadPoolExecutor(max_workers=12).map(check_ob, syms) if r]
     if not res:
         tg(f"Проверено {len(syms)} пар (корр. с BTC &lt; {MAX_BTC_CORR}). Подходящих трендовых сетапов в пределах {MAX_DIST_PCT}% сейчас нет.")
         return
 
-    res.sort(key=lambda x: (x["grade"] == "Оценка A", x["aligned"], x["rrr"]), reverse=True)
+    res.sort(key=lambda x: (x["grade"] == "Оценка A", x["vol"] > 0, x["aligned"], x["rrr"]), reverse=True)
 
     lines = [f"📊 <b>ПОДБОРКА НАСТРОЕК (автономные от BTC, корр. &lt; {MAX_BTC_CORR})</b>\nПроверено {len(syms)} пар | Найдено: {len(res)}\n"]
     for r in res:
@@ -362,15 +503,15 @@ def main():
         else:
             entry_info = f"вход {r['dist_pct']}% от цены"
 
-        w_label = "📈 1W: Рост" if r["w_trend"] == "UP" else ("📉 1W: Падение" if r["w_trend"] == "DOWN" else "➡️ 1W: Флэт/Новая")
-        mode_note = " | 🔄 <i>Откат к старшей зоне (1H в коррекции)</i>" if r["h1_pullback"] else ""
+        fr_line = f"\n  {r['fr']}" if r["fr"] else ""
 
         lines.append(
             f"<b>{r['s']}</b> | {d_badge} | <b>{r['grade']}</b>\n"
-            f"⏱ ТФ: <b>[{r['tf']}]</b> | Подтверждение: <b>{r['aligned']} из 6 ТФ</b> | {w_label} | 📏 Дистанция: <b>{r['dist_pct']}%</b>{mode_note}\n"
+            f"⏱ ТФ: <b>[{r['tf']}]</b> | Подтверждение: <b>{r['aligned']} из 6 ТФ</b> | 📏 Дистанция: <b>{r['dist_pct']}%</b>\n"
             f"📥 Запись: <code>{r['entry']}</code> | 🛑 Стоп: <code>{r['stop']}</code> | 🎯 Цель: <code>{r['target']}</code> | <b>RRR: {r['rrr']}</b>\n"
-            f"📝 Зона {z_word} {cat_word} ({r['z_type']} [{r['z_rank']}]) по тренду D+4H ({r['aligned']}/6 ТФ), {entry_info}, стоп-лосс {r['sl_pct']}%, RRR {r['rrr']} после вычета комиссий.\n"
+            f"📝 Зона {z_word} {cat_word} ({r['z_type']} [{r['z_rank']}]) по тренду ({r['aligned']}/6 ТФ), {entry_info}, стоп-лосс {r['sl_pct']}%, RRR {r['rrr']} после вычета комиссий.\n"
             f"🎯 Целевая зона: {r['t_type']} | 🔗 Корр. BTC: <b>{r['r_btc']}</b> (цена: <code>{r['pr']}</code>)\n"
+            f"  {r['dp']}{fr_line}\n"
             f"────────────────────"
         )
     tg("\n".join(lines))
