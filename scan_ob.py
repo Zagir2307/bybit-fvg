@@ -9,7 +9,7 @@ REL = os.environ.get("RELAY_URL", "").strip().rstrip("/")
 
 MIN_VOL = 300000.0
 FEE_PCT = 0.1
-MAX_BTC_CORR = 0.35
+MAX_BTC_CORR = 0.38
 MAX_DIST_PCT = 3.0
 
 H = "https://"
@@ -280,7 +280,7 @@ def scan_zone(cs, pr, direction, tf_name):
             fk = next((k for k in range(i, min(i + 7, len(cl) - 2)) if float(cl[k + 2]["high"]) < float(cl[k]["low"])), None)
             is_fvg = fk is not None
             impulse = (sh - min(float(c["low"]) for c in cl[i + 1:-2])) / atr
-            if impulse < 1.6:
+            if impulse < 1.8:
                 continue
             obl_v = float(cl[fk]["low"]) if is_fvg else min(float(cl[i]["open"]), float(cl[i]["close"]))
             if ((sh - obl_v) / sh) > 0.03:
@@ -303,7 +303,7 @@ def scan_zone(cs, pr, direction, tf_name):
             fk = next((k for k in range(i, min(i + 7, len(cl) - 2)) if float(cl[k + 2]["low"]) > float(cl[k]["high"])), None)
             is_fvg = fk is not None
             impulse = (max(float(c["high"]) for c in cl[i + 1:-2]) - sl) / atr
-            if impulse < 1.6:
+            if impulse < 1.8:
                 continue
             obh_v = float(cl[fk]["high"]) if is_fvg else max(float(cl[i]["open"]), float(cl[i]["close"]))
             if ((obh_v - sl) / sl) > 0.03:
@@ -324,7 +324,7 @@ def scan_zone(cs, pr, direction, tf_name):
         if risk <= 0 or reward <= 0 or sl_pct > max_sl:
             continue
         rrr = round((reward - FEE_PCT / 100) / risk, 2)
-        if rrr < 2.0:
+        if rrr < 1.6:
             continue
 
         if is_fvg and impulse >= 2.5:
