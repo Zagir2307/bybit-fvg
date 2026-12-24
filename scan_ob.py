@@ -59,67 +59,120 @@ def pa(rows, m=1.0):
         if p > 0 and q > 0:
             out.append((p, p * q * m))
     return out
-import os, time, json, urllib.request, urllib.parse
-from concurrent.futures import ThreadPoolExecutor
+def book_ex(ex, sym, cl, side="asks"):
+    bk = "a" if side == "asks" else "b"
+    if ex == "Binance":
+        d = cfm(BN, f"/fapi/v1/depth?symbol={cl}&limit=500")
+        return pa(d.get(side) if isinstance(d, dict) else None)
+    if ex == "Bybit":
+        d = cfm(BY, f"/v5/market/orderbook?category=linear&symbol={cl}&limit=500")
+        return pa(d.get("result", {}).get(bk) if isinstance(d, dict) and d.get("retCode") == 0 else None)
+    if ex == "OKX":
+        d = cf(f"{OKX}/api/v5/market/books?instId={sym}-SWAP&sz=400")
+        return pa(next(iter(d["data"]), {}).get(side) if isinstance(d, dict) and d.get("code") == "0" and d.get("data") else None)
+    if ex == "Bitget":
+        d = cf(f"{BG}/api/v2/mix/market/merge-depth?productType=USDT-FUTURES&symbol={cl}&limit=150")
+        return pa(d.get("data", {}).get(side) if isinstance(d, dict) and d.get("code") == "00000" else None)
+    if ex == "Gate":
+        gs = sym.replace("-", "_")
+        c = cf(f"{GT}/api/v4/futures/usdt/contracts/{gs}")
+        m = float(c.get("quanto_multiplier", 1)) if isinstance(c, dict) and c.get("quanto_multiplier") else 1.0
+        d = cf(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100")
+        return pa(d.get(side) if isinstance(d, dict) else None, m)
+    d = gbx("/openApi/swap/v2/quote/depth", {"symbol": sym, "limit": 100})
+    return pa(d.get(side) if isinstance(d, dict) else None)
 
-BOT = os.environ["BOT_TOKEN"].strip().strip("<>")
-if BOT.lower().startswith("bot"):
-    BOT = BOT[3:].strip()
-CID = os.environ["CHAT_ID"].strip().strip("<>")
-REL = os.environ.get("RELAY_URL", "").strip().rstrip("/")
+def fund_tag(sym, direction="SHORT"):
+    cl, rt = sym.replace("-", ""), []
+    bd = cfm(BN, f"/fapi/v1/premiumIndex?symbol={cl}")
+    by = cfm(BY, f"/v5/market/tickers?category=linear&symbol={cl}")
+    bx = gbx("/openApi/swap/v2/quote/premiumIndex", {"symbol": sym})
+    if isinstance(bd, dict) and "lastFundingRate" in bd:
+        rt.append((float(bd["lastFundingRate"]) * 100, int(bd.get("nextFundingTime", 0)), "Binance"))
+    if isinstance(by, dict) and by.get("retCode") == 0 and by.get("result", {}).get("list"):
+        it = next(iter(by["result"]["list"]), {})
+        if it.get("fundingRate"):
+            rt.append((float(it["fundingRate"]) * 100, int(it.get("nextFundingTime", 0)), "Bybit"))
+    if isinstance(bx, dict) and "lastFundingRate" in bx:
+        rt.append((float(bx["lastFundingRate"]) * 100, int(bx.get("nextFundingTime", 0)), "BingX"))
+    if not rt:
+        return ""
+    fr, nxt, ex = min(rt) if direction == "SHORT" else max(rt)
+    nw = time.time() * 1000
+    nx = [max(0, int((t - nw) / 60000)) for _, t, _ in rt if t > nw]
+    ml = min(nx) if nx else (max(0, int((nxt - nw) / 60000)) if nxt > 0 else 0)
+    ts = f" (через {ml} мин)" if nx or nxt > 0 else ""
+    if direction == "SHORT":
+        return f"🚨 <b>Фандинг [{ex}] {round(fr, 2)}%{ts} — риск сквиза!</b>" if fr <= -0.15 else (f"✅ Фандинг [{ex}] +{round(fr, 3)}%{ts}" if fr >= 0.03 else f"💰 Фандинг [{ex}] {round(fr, 3)}%{ts}")
+    return f"🚨 <b>Фандинг [{ex}] +{round(fr, 2)}%{ts} — перегретый лонг!</b>" if fr >= 0.15 else (f"✅ Фандинг [{ex}] {round(fr, 3)}%{ts}" if fr <= -0.03 else f"💰 Фандинг [{ex}] {round(fr, 3)}%{ts}")
 
-MIN_VOL = 300000.0
-FEE_PCT = 0.1
-MAX_BTC_CORR = 0.35
-MAX_DIST_PCT = 3.0
+def vol_1h(s1, cs4, direction="SHORT"):
+    qv = lambda c: float(c.get("quoteVolume", 0)) or float(c.get("volume", 0)) * float(c["close"])
+    if not s1 or len(s1) < 6:
+        return qv(cs4[-2]) / 240.0, "📊 1H объём: нет данных"
+    cl = s1[:-1]
+    base = cl[:-3] if len(cl) >= 6 else cl[:-1]
+    ab = max(1.0, sum(qv(c) for c in base) / len(base) if base else 1.0)
+    rec3 = cl[-3:]
+    ar = sum(qv(c) for c in rec3) / len(rec3)
+    cp = qv(s1[-1]) * (60.0 / max(5, int((time.time() % 3600) / 60)))
+    bv = [qv(c) for c in rec3 + [s1[-1]] if (float(c["close"]) > float(c["open"]) if direction == "SHORT" else float(c["close"]) < float(c["open"]))]
+    mb = max(bv) / ab if bv else 0.0
+    rt = round(max(ar, cp, mb * ab) / ab, 2)
+    um = max(ar, ab) / 60.0
+    if rt >= 1.8 or mb >= 2.0:
+        return um, f"🚨 <b>1H объём x{rt} — ВЫСОКИЙ РИСК ПРОБОЯ OB!</b>"
+    if rt >= 1.25:
+        return um, f"⚡ 1H объём x{rt} — напор на зону повышен"
+    return um, f"🛡 1H объём x{rt} — напор слабый (пробой маловероятен)"
 
-H = "https://"
-BX = H + "open-api." + "bingx" + ".com"
-BN = [H + f"fapi{i}." + "binance" + ".com" for i in ("", "1", "2", "3", "4")]
-BY = [H + "api." + "bybit" + ".com", H + "api." + "bytick" + ".com"]
-OKX = H + "www." + "okx" + ".com"
-BG = H + "api." + "bitget" + ".com"
-GT = H + "api." + "gateio" + ".ws"
-TG = H + "api." + "telegram" + ".org"
+def wall_sz(m):
+    return "ОГРОМНАЯ" if m >= 10 else ("КРУПНАЯ" if m >= 3 else ("СРЕДНЯЯ" if m >= 1 else "МЕЛКАЯ"))
 
-fmt = lambda v: f"{v:.8g}"
-ERR, BTC_4H = [], []
-HDR = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
-
-def fj(u, r=2):
-    for i in range(r):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(u, headers=HDR), timeout=8) as w:
-                return json.loads(w.read().decode())
-        except Exception as e:
-            ERR.append(f"{u[:40]} -> {e}")
-            time.sleep(0.25 + i * 0.3)
-
-def cf(u):
-    d = fj(f"{REL}?url={urllib.parse.quote(u, safe='')}", 2) if REL else None
-    return d if d else fj(u, 2)
-
-def cfm(hs, p):
-    for h in hs:
-        d = cf(f"{h}{p}")
-        if (isinstance(d, list) and d) or (isinstance(d, dict) and (d.get("asks") or d.get("bids") or d.get("retCode") == 0 or "lastFundingRate" in d)):
-            return d
-
-def gbx(p, pr=None):
-    d = cf(f"{BX}{p}" + (f"?{urllib.parse.urlencode(pr)}" if pr else ""))
-    return d["data"] if isinstance(d, dict) and d.get("code") == 0 else None
-
-def pa(rows, m=1.0):
-    out = []
-    for x in rows or []:
-        if isinstance(x, dict):
-            p, q = float(x["p"]), float(x["s"])
-        else:
-            it = iter(x)
-            p, q = float(next(it)), float(next(it))
-        if p > 0 and q > 0:
-            out.append((p, p * q * m))
-    return out
+def depth_info(sym, ol, oh, pr, cs4, s1, direction="SHORT"):
+    cl, tot, wl, ac = sym.replace("-", ""), 0.0, [], []
+    side = "asks" if direction == "SHORT" else "bids"
+    slbl = "продаж" if direction == "SHORT" else "покупок"
+    exs = ("Binance", "Bybit", "OKX", "Bitget", "Gate", "BingX")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = {ex: pool.submit(book_ex, ex, sym, cl, side) for ex in exs}
+        for ex, fut in futs.items():
+            a = fut.result()
+            if not a:
+                continue
+            ac.append(ex)
+            av = sum(u for _, u in a) / len(a)
+            io = [(p, u) for p, u in a if ol * 0.998 <= p <= oh * 1.005]
+            if io:
+                zs = sum(u for _, u in io)
+                tot += zs
+                wu, wp = max((u, p) for p, u in io)
+                wl.append((wu, wp, wu / av if av > 0 else 0, wu / zs if zs > 0 else 0, ex))
+    um, v1h = vol_1h(s1, cs4, direction)
+    exl = "/".join(ac) or "нет связи"
+    if not wl:
+        return f"🧱 В OB стен нет\n  {v1h}\n  🌐 Биржи: {exl}", 0.0
+    wl.sort(reverse=True)
+    wu, wp, rt, sh, ex = next(iter(wl))
+    em = round(tot / um, 1) if um > 0 else 0
+    wm = round(wu / um, 1) if um > 0 else 0
+    et = f"~{em} мин — <b>БЕТОН</b>" if em >= 5.0 else (f"~{em} мин" if em > 0 else "н/д")
+    wt = f" (~{wm} мин торгов — <b>{wall_sz(wm)}</b>)" if wm > 0 else ""
+    bx = [e for w_u, _, r_t, s_h, e in wl if w_u >= 5000 and (r_t >= 2.0 or s_h >= 0.2)]
+    el = "+".join(bx) if len(bx) > 1 else ex
+    if wu >= 5000 and (rt >= 2.0 or sh >= 0.2):
+        time.sleep(15)
+        rem_a = book_ex(ex, sym, cl, side)
+        rem = sum(u for p, u in rem_a if abs(p - wp) / wp <= 0.0005)
+        pct = min(100, int(rem / wu * 100)) if rem_a else 0
+        if rem >= wu * 0.6:
+            td = cfm(BN, f"/fapi/v1/aggTrades?symbol={cl}&limit=200") if abs(wp - pr) / pr <= 0.005 else None
+            bv = sum(float(t["p"]) * float(t["q"]) for t in td if (not t.get("m") if direction == "SHORT" else t.get("m")) and abs(float(t["p"]) - wp) / wp <= 0.002) if isinstance(td, list) else 0
+            tr = f" + 🔥 лента: <b>${int(bv):,}</b> в стену!" if bv >= 5000 else ""
+            pf = "🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx) > 1 else "🧱 <b>СТЕНА"
+            return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас {slbl} в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt, 1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}", tot
+        return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}", max(0.0, tot - wu)
+    return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас {slbl} в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}", tot
 def calc_btc_corr(cs):
     if len(BTC_4H) < 25 or len(cs) < 25:
         return None
@@ -191,7 +244,6 @@ def scan_all_zones(cs, pr, tf_name):
         if len(lb) < 3:
             continue
 
-        # 1. Проверяем медвежий ордер-блок (цена подходит снизу вверх -> SHORT)
         sh = float(cl[i]["high"])
         if sh > pr * 0.997 and sh > max(float(c["high"]) for c in lb) and not any(float(c["high"]) >= sh * 0.999 for c in cl[i + 1:-2]):
             fk = next((k for k in range(i, min(i + 7, len(cl) - 2)) if float(cl[k + 2]["high"]) < float(cl[k]["low"])), None)
@@ -233,7 +285,6 @@ def scan_all_zones(cs, pr, tf_name):
                                     "swp_pct": round(swp_pct, 2),
                                 })
 
-        # 2. Проверяем бычий ордер-блок (цена подходит сверху вниз -> LONG)
         sl = float(cl[i]["low"])
         if sl < pr * 1.003 and sl < min(float(c["low"]) for c in lb) and not any(float(c["low"]) <= sl * 1.001 for c in cl[i + 1:-2]):
             fk = next((k for k in range(i, min(i + 7, len(cl) - 2)) if float(cl[k + 2]["low"]) > float(cl[k]["high"])), None)
@@ -275,7 +326,6 @@ def scan_all_zones(cs, pr, tf_name):
                                     "swp_pct": round(swp_pct, 2),
                                 })
     return found
-
 def check_ob(sym):
     res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "4h", "limit": 200})
     if not res or len(res) < 40:
@@ -301,7 +351,6 @@ def check_ob(sym):
     if not cands:
         return None
 
-    # Приоритет: старший ТФ -> ближе к входу (до 2-3%) -> выше RRR
     tf_weight = {"H4": 3, "H1": 2, "M15": 1}
     cands.sort(key=lambda x: (x["dist_pct"] <= 3.0, tf_weight[x["tf"]], x["z_rank"] in ("A+", "A"), x["rrr"]), reverse=True)
     best = cands[0]
