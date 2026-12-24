@@ -19,7 +19,6 @@ HDR = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 fmt = lambda v: f"{v:.8g}"
 ERR, BTC_4H = [], []
 
-
 def fj(u, r=2):
     for i in range(r):
         try:
@@ -29,16 +28,13 @@ def fj(u, r=2):
             ERR.append(f"{u[:40]} -> {e}")
             time.sleep(0.25 + i * 0.3)
 
-
 def cf(u):
     d = fj(f"{REL}?url={urllib.parse.quote(u, safe='')}", 2) if REL else None
     return d if d else fj(u, 2)
 
-
 def gbx(p, pr=None):
     d = cf(f"{BX}{p}" + (f"?{urllib.parse.urlencode(pr)}" if pr else ""))
     return d["data"] if isinstance(d, dict) and d.get("code") == 0 else None
-
 
 def calc_btc_corr(cs):
     if len(BTC_4H) < 25 or len(cs) < 25:
@@ -52,7 +48,6 @@ def calc_btc_corr(cs):
     dx = sum((x - mx) ** 2 for x, _ in pr)
     dy = sum((y - my) ** 2 for _, y in pr)
     return sum((x - mx) * (y - my) for x, y in pr) / ((dx * dy) ** 0.5) if dx > 0 and dy > 0 else 0.0
-
 def calc_atr(cs, n=20):
     sub = cs[-n - 1:-1] if len(cs) > n + 1 else cs[:-1]
     trs = [
@@ -64,7 +59,6 @@ def calc_atr(cs, n=20):
         for k in range(1, len(sub))
     ]
     return sum(trs) / len(trs) if trs else 0.0
-
 
 def get_trend(cs):
     if not cs or len(cs) < 25:
@@ -96,7 +90,6 @@ def get_trend(cs):
         return "DOWN"
     return "NEUTRAL"
 
-
 def find_target_zone(cs, entry, direction):
     if not cs or len(cs) < 20:
         return None, "ОБ"
@@ -123,7 +116,6 @@ def find_target_zone(cs, entry, direction):
         if cands:
             return max(cands) if len(cands) == 1 else sorted(cands)[len(cands) // 2], "ОБ"
         return max(float(c["high"]) for c in cl[-50:]), "Ликвидность"
-
 def scan_zone(cs, pr, direction, tf_name):
     if not cs or len(cs) < 30 or pr <= 0:
         return None
@@ -219,7 +211,6 @@ def scan_zone(cs, pr, direction, tf_name):
             "swp_pct": round(swp_pct, 2),
         }
     return None
-
 def check_ob(sym):
     res = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "4h", "limit": 200})
     if not res or len(res) < 50:
@@ -250,9 +241,9 @@ def check_ob(sym):
     up_cnt = sum(1 for t in trends.values() if t == "UP")
     dn_cnt = sum(1 for t in trends.values() if t == "DOWN")
 
-    if up_cnt >= 5 and trends["D"] == "UP" and trends["4H"] == "UP":
+    if up_cnt >= 5:
         direction, aligned = "LONG", up_cnt
-    elif dn_cnt >= 5 and trends["D"] == "DOWN" and trends["4H"] == "DOWN":
+    elif dn_cnt >= 5:
         direction, aligned = "SHORT", dn_cnt
     else:
         return None
@@ -294,7 +285,6 @@ def check_ob(sym):
         "pr": fmt(pr),
     }
 
-
 def tg(txt):
     u = f"{TG}/bot{BOT}/sendMessage"
     ch, cur = [], ""
@@ -314,7 +304,6 @@ def tg(txt):
             )
         except Exception as e:
             print("TG error:", e)
-
 
 def main():
     global BTC_4H
@@ -370,7 +359,5 @@ def main():
         )
     tg("\n".join(lines))
 
-
 if __name__ == "__main__":
     main()
-
