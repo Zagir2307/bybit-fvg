@@ -226,8 +226,10 @@ def check_ob(sym):
         return None
     s1 = sorted(r1, key=lambda x: int(x["time"]))
 
-    gk = lambda iv, lm: sorted(d, key=lambda x: int(x["time"])) if (d := gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": iv, "limit": lm})) and len(d) >= 30 else []
-    csd, s30, s15, s5 = gk("1d", 150), gk("30m", 70), gk("15m", 70), gk("5m", 70)
+    gk = lambda iv, lm: sorted(d, key=lambda x: int(x["time"])) if (d := gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": iv, "limit": lm})) and len(d) >= 25 else []
+    csw, csd, s30, s15, s5 = gk("1w", 80), gk("1d", 150), gk("30m", 70), gk("15m", 70), gk("5m", 70)
+
+    w_trend = get_trend(csw)
 
     trends = {
         "D": get_trend(csd),
@@ -241,17 +243,26 @@ def check_ob(sym):
     up_cnt = sum(1 for t in trends.values() if t == "UP")
     dn_cnt = sum(1 for t in trends.values() if t == "DOWN")
 
-    if up_cnt >= 5:
+    if trends["D"] == "UP" and trends["4H"] == "UP" and w_trend != "DOWN":
         direction, aligned = "LONG", up_cnt
-    elif dn_cnt >= 5:
+        h1_pullback = (trends["1H"] != "UP")
+    elif trends["D"] == "DOWN" and trends["4H"] == "DOWN" and w_trend != "UP":
         direction, aligned = "SHORT", dn_cnt
+        h1_pullback = (trends["1H"] != "DOWN")
     else:
         return None
+
+    if h1_pullback:
+        tf_list = (("4 часа", cs), ("D", csd))
+    else:
+        if aligned < 4:
+            return None
+        tf_list = (("1 час", s1), ("4 часа", cs), ("D", csd))
 
     pr = float(cs[-1]["close"])
 
     cands = []
-    for tf_k, klines in (("1 час", s1), ("4 часа", cs), ("D", csd)):
+    for tf_k, klines in tf_list:
         z = scan_zone(klines, pr, direction, tf_k)
         if z:
             cands.append(z)
@@ -261,13 +272,15 @@ def check_ob(sym):
     cands.sort(key=lambda x: (x["dist_pct"] <= 1.0, x["rrr"]), reverse=True)
     best = cands[0]
 
-    grade = "Оценка A" if (aligned == 6 and best["z_rank"] in ("A+", "A") and best["rrr"] >= 2.5) else "Оценка B"
+    grade = "Оценка A" if (aligned >= 5 and best["z_rank"] in ("A+", "A") and best["rrr"] >= 2.2) else "Оценка B"
 
     return {
         "s": sym.replace("-", ""),
         "dir": direction,
         "grade": grade,
         "aligned": aligned,
+        "w_trend": w_trend,
+        "h1_pullback": h1_pullback,
         "tf": best["tf"],
         "entry": fmt(best["entry"]),
         "stop": fmt(best["stop"]),
@@ -332,7 +345,7 @@ def main():
 
     res = [r for r in ThreadPoolExecutor(max_workers=14).map(check_ob, syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} пар (корр. с BTC &lt; {MAX_BTC_CORR}). Подходящих сетапов на [1H / 4H / D] в пределах {MAX_DIST_PCT}% сейчас нет.")
+        tg(f"Проверено {len(syms)} пар (корр. с BTC &lt; {MAX_BTC_CORR}). Подходящих трендовых сетапов в пределах {MAX_DIST_PCT}% сейчас нет.")
         return
 
     res.sort(key=lambda x: (x["grade"] == "Оценка A", x["aligned"], x["rrr"]), reverse=True)
@@ -349,11 +362,14 @@ def main():
         else:
             entry_info = f"вход {r['dist_pct']}% от цены"
 
+        w_label = "📈 1W: Рост" if r["w_trend"] == "UP" else ("📉 1W: Падение" if r["w_trend"] == "DOWN" else "➡️ 1W: Флэт/Новая")
+        mode_note = " | 🔄 <i>Откат к старшей зоне (1H в коррекции)</i>" if r["h1_pullback"] else ""
+
         lines.append(
             f"<b>{r['s']}</b> | {d_badge} | <b>{r['grade']}</b>\n"
-            f"⏱ ТФ: <b>[{r['tf']}]</b> | Подтверждение: <b>{r['aligned']} временных интервалов</b> | 📏 Дистанция: <b>{r['dist_pct']}%</b>\n"
+            f"⏱ ТФ: <b>[{r['tf']}]</b> | Подтверждение: <b>{r['aligned']} из 6 ТФ</b> | {w_label} | 📏 Дистанция: <b>{r['dist_pct']}%</b>{mode_note}\n"
             f"📥 Запись: <code>{r['entry']}</code> | 🛑 Стоп: <code>{r['stop']}</code> | 🎯 Цель: <code>{r['target']}</code> | <b>RRR: {r['rrr']}</b>\n"
-            f"📝 Зона {z_word} {cat_word} ({r['z_type']} [{r['z_rank']}]) подтверждена на {r['aligned']} ТФ, {entry_info}, стоп-лосс {r['sl_pct']}%, RRR {r['rrr']} после вычета комиссий.\n"
+            f"📝 Зона {z_word} {cat_word} ({r['z_type']} [{r['z_rank']}]) по тренду D+4H ({r['aligned']}/6 ТФ), {entry_info}, стоп-лосс {r['sl_pct']}%, RRR {r['rrr']} после вычета комиссий.\n"
             f"🎯 Целевая зона: {r['t_type']} | 🔗 Корр. BTC: <b>{r['r_btc']}</b> (цена: <code>{r['pr']}</code>)\n"
             f"────────────────────"
         )
