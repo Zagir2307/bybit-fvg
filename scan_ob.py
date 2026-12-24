@@ -208,7 +208,6 @@ def get_trend(cs, check_flat=False):
     ema20_prev = sum(closes[-25:-5]) / 20
     ema50 = sum(closes[-50:]) / len(closes[-50:])
 
-    # Анти-флэт фильтр: отсекаем плоский пилящий боковик (как было у FUSDT)
     if check_flat:
         hi20 = max(float(c["high"]) for c in cl[-20:])
         lo20 = min(float(c["low"]) for c in cl[-20:])
@@ -239,7 +238,6 @@ def get_trend(cs, check_flat=False):
     return "NEUTRAL"
 
 def detect_pump_dump(s1, cs4):
-    # Определяем резкий памп или дамп для контртрендового входа от старшего OB (как BMTUSDT)
     if not s1 or len(s1) < 15:
         return None
     pr = float(s1[-1]["close"])
@@ -292,7 +290,13 @@ def scan_zone(cs, pr, direction, tf_name, mode="TREND"):
     max_sl = 4.5 if tf_name == "D" else 3.0
     min_imp = 2.0 if mode == "REVERSAL" else 1.8
 
-    for i in range(len(cl) - 4, max(5, len(cl) - 120), -1):
+    if mode == "REVERSAL":
+        offset = 12 if tf_name == "1 час" else 5
+        start_idx = len(cl) - offset
+    else:
+        start_idx = len(cl) - 4
+
+    for i in range(start_idx, max(5, len(cl) - 120), -1):
         if float(cl[i]["high"]) <= float(cl[i]["low"]) or i + 2 >= len(cl):
             continue
         lb = cl[max(0, i - 12):i - 2]
@@ -403,7 +407,6 @@ def check_ob(sym):
     cands = []
     aligned = 0
 
-    # 1. Режим РАЗВОРОТ (памп/дамп >= 8% к старшему нетронутому OB, как на BMTUSDT)
     rev_dir = detect_pump_dump(s1, cs)
     if rev_dir:
         for tf_k, klines in (("1 час", s1), ("4 часа", cs)):
@@ -411,7 +414,6 @@ def check_ob(sym):
             if z:
                 cands.append(z)
 
-    # 2. Режим ПО ТРЕНДУ (с анти-флэт фильтром, отсекающим вялые боковики)
     trends = {
         "D": get_trend(csd, check_flat=False),
         "4H": get_trend(cs, check_flat=True),
