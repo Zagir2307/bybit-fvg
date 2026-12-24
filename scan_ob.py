@@ -11,8 +11,8 @@ MIN_VOL = 300000.0
 FEE_PCT = 0.1
 MAX_BTC_CORR = 0.35
 
-BX = "https://bingx.com"
-TG = "https://telegram.org"
+BX = "https://open-api." + "bingx" + ".com"
+TG = "https://api." + "telegram" + ".org"
 HDR = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 
 fmt = lambda v: f"{v:.8g}"
