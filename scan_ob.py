@@ -198,6 +198,44 @@ def calc_atr(cs, n=20):
     ]
     return sum(trs) / len(trs) if trs else 0.0
 
+def get_trend(cs):
+    if not cs or len(cs) < 30:
+        return "NEUTRAL"
+    cl = cs[:-1]
+    closes = [float(c["close"]) for c in cl]
+    last_c = closes[-1]
+    ema20 = sum(closes[-20:]) / 20
+    ema20_prev = sum(closes[-25:-5]) / 20
+    ema50 = sum(closes[-50:]) / len(closes[-50:])
+
+    hi20 = max(float(c["high"]) for c in cl[-20:])
+    lo20 = min(float(c["low"]) for c in cl[-20:])
+    rng_pct = ((hi20 - lo20) / lo20) * 100 if lo20 > 0 else 0.0
+    slope_pct = abs((ema20 - ema20_prev) / ema20_prev) * 100 if ema20_prev > 0 else 0.0
+    if rng_pct < 3.5 or slope_pct < 0.5:
+        return "NEUTRAL"
+
+    highs, lows = [], []
+    for i in range(2, len(cl) - 2):
+        h, l = float(cl[i]["high"]), float(cl[i]["low"])
+        if h >= max(float(cl[i - 1]["high"]), float(cl[i - 2]["high"]), float(cl[i + 1]["high"]), float(cl[i + 2]["high"])):
+            highs.append(h)
+        if l <= min(float(cl[i - 1]["low"]), float(cl[i - 2]["low"]), float(cl[i + 1]["low"]), float(cl[i + 2]["low"])):
+            lows.append(l)
+
+    if len(highs) >= 2 and len(lows) >= 2:
+        hh, hl = highs[-1] > highs[-2], lows[-1] > lows[-2]
+        lh, ll = highs[-1] < highs[-2], lows[-1] < lows[-2]
+        if hh and hl and last_c > ema20:
+            return "UP"
+        if lh and ll and last_c < ema20:
+            return "DOWN"
+    if last_c > ema20 > ema20_prev and ema20 >= ema50 * 0.995:
+        return "UP"
+    if last_c < ema20 < ema20_prev and ema20 <= ema50 * 1.005:
+        return "DOWN"
+    return "NEUTRAL"
+
 def find_target_zone(cs, entry, direction):
     if not cs or len(cs) < 20:
         return None, "ОБ"
@@ -333,11 +371,22 @@ def check_ob(sym):
     cs = sorted(res, key=lambda x: int(x["time"]))
 
     r_btc = calc_btc_corr(cs)
-    if r_btc is None or round(r_btc, 2) >= MAX_BTC_CORR:
+    if r_btc is None or abs(round(r_btc, 2)) >= MAX_BTC_CORR:
         return None
 
     r1 = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "1h", "limit": 200})
     s1 = sorted(r1, key=lambda x: int(x["time"])) if r1 and len(r1) >= 40 else []
+    if not s1:
+        return None
+
+    t_h4 = get_trend(cs)
+    t_h1 = get_trend(s1)
+    if t_h4 == "UP" and t_h1 == "UP":
+        trend_dir = "LONG"
+    elif t_h4 == "DOWN" and t_h1 == "DOWN":
+        trend_dir = "SHORT"
+    else:
+        return None
 
     r15 = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "15m", "limit": 200})
     s15 = sorted(r15, key=lambda x: int(x["time"])) if r15 and len(r15) >= 40 else []
@@ -346,7 +395,7 @@ def check_ob(sym):
     cands = []
     for tf_k, klines in (("M15", s15), ("H1", s1), ("H4", cs)):
         if klines:
-            cands.extend(scan_all_zones(klines, pr, tf_k))
+            cands.extend([z for z in scan_all_zones(klines, pr, tf_k) if z["dir"] == trend_dir])
 
     if not cands:
         return None
@@ -432,14 +481,14 @@ def main():
 
     res = [r for r in ThreadPoolExecutor(max_workers=12).map(check_ob, syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} пар (корр. с BTC &lt; {MAX_BTC_CORR}). Монет у ордер-блоков [M15 / H1 / H4] в пределах {MAX_DIST_PCT}% сейчас нет.")
+        tg(f"Проверено {len(syms)} пар (|корр. BTC| &lt; {MAX_BTC_CORR}). Трендовых сетапов [H4+H1] у ордер-блоков [M15 / H1 / H4] в пределах {MAX_DIST_PCT}% сейчас нет.")
         return
 
     res.sort(key=lambda x: (x["grade"] == "Оценка A", x["vol"] > 0, x["dist_pct"] <= 2.5, x["rrr"]), reverse=True)
 
-    lines = [f"📊 <b>ПОДХОД К ОРДЕР-БЛОКАМ [M15 / H1 / H4] (автономные от BTC &lt; {MAX_BTC_CORR})</b>\nПроверено {len(syms)} пар | Найдено: {len(res)}\n"]
+    lines = [f"📊 <b>ТРЕНДОВЫЕ ОРДЕР-БЛОКИ [M15 / H1 / H4] (автономные от BTC &lt; {MAX_BTC_CORR})</b>\nПроверено {len(syms)} пар | Найдено: {len(res)}\n"]
     for r in res:
-        d_badge = "🟢 <b>ЛОНГ (отбой вверх)</b>" if r["dir"] == "LONG" else "🔴 <b>ШОРТ (отбой вниз)</b>"
+        d_badge = "🟢 <b>ЛОНГ (по тренду)</b>" if r["dir"] == "LONG" else "🔴 <b>ШОРТ (по тренду)</b>"
         z_word = "спроса" if r["dir"] == "LONG" else "предложения"
         cat_word = "класса А" if r["grade"] == "Оценка A" else "категории В"
         if r["swp"]:
