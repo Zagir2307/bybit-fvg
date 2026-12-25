@@ -8,7 +8,7 @@ CID = os.environ["CHAT_ID"].strip().strip("<>")
 REL = os.environ.get("RELAY_URL", "").strip().rstrip("/")
 
 MIN_VOL = 300000.0
-MAX_BTC_CORR = 0.30
+MAX_BTC_CORR = 0.40
 MAX_DIST_PCT = 3.0
 
 H = "https://"
@@ -217,7 +217,7 @@ def find_sr_flip(cs, pr, tf_name, swing_len=4, max_dist=3.0):
                     if len(post_break) >= 2:
                         drop_pct = ((lo_i - min(float(c["low"]) for c in post_break)) / lo_i) * 100
                         never_touched = all(float(c["high"]) < lo_i * 0.992 for c in post_break)
-                        if drop_pct >= 2.8 and never_touched:
+                        if drop_pct >= 2.5 and never_touched:
                             cands.append({
                                 "setup_type": "ЗЕРКАЛЬНЫЙ УРОВЕНЬ",
                                 "tf": tf_name,
@@ -240,7 +240,7 @@ def find_sr_flip(cs, pr, tf_name, swing_len=4, max_dist=3.0):
                     if len(post_break) >= 2:
                         pump_pct = ((max(float(c["high"]) for c in post_break) - hi_i) / hi_i) * 100
                         never_touched = all(float(c["low"]) > hi_i * 1.008 for c in post_break)
-                        if pump_pct >= 2.8 and never_touched:
+                        if pump_pct >= 2.5 and never_touched:
                             cands.append({
                                 "setup_type": "ЗЕРКАЛЬНЫЙ УРОВЕНЬ",
                                 "tf": tf_name,
@@ -257,7 +257,7 @@ def find_sr_flip(cs, pr, tf_name, swing_len=4, max_dist=3.0):
     cands.sort(key=lambda x: x["dist_pct"])
     return cands[0]
 
-def find_valid_ob(cs, pr, tf_name, htf_bias="NEUTRAL", max_dist=3.0, lookback_bars=120):
+def find_valid_ob(cs, pr, tf_name, htf_bias="NEUTRAL", max_dist=3.0, lookback_bars=140):
     if not cs or len(cs) < 35 or pr <= 0:
         return None
     atr = calc_atr(cs)
@@ -266,26 +266,27 @@ def find_valid_ob(cs, pr, tf_name, htf_bias="NEUTRAL", max_dist=3.0, lookback_ba
     cl = cs[:-1]
     cands = []
 
-    for i in range(len(cl) - 4, max(8, len(cl) - lookback_bars), -1):
+    for i in range(len(cl) - 4, max(6, len(cl) - lookback_bars), -1):
         hi_i, lo_i = float(cl[i]["high"]), float(cl[i]["low"])
         if hi_i <= lo_i:
             continue
-        lb = cl[max(0, i - 8):i]
+        lb = cl[max(0, i - 6):i]
         post = cl[i + 1:]
-        if len(lb) < 4 or len(post) < 3:
+        if len(lb) < 3 or len(post) < 3:
             continue
 
         if htf_bias != "UP" and pr < hi_i:
-            swept_high = hi_i >= max(float(c["high"]) for c in lb)
             has_fvg = any(i + k + 2 < len(cl) and float(cl[i + k + 2]["high"]) < float(cl[i + k]["low"]) for k in range(3))
             impulse_atr = (hi_i - min(float(c["low"]) for c in post)) / atr
             ob_low = min(float(cl[i]["open"]), float(cl[i]["close"]))
-            if ((hi_i - ob_low) / hi_i) > 0.05:
+            if ((hi_i - ob_low) / hi_i) > 0.055:
                 continue
             untested = all(float(c["high"]) < ob_low for c in post[1:])
             dist_pct = ((ob_low - pr) / pr) * 100
 
-            if swept_high and has_fvg and impulse_atr >= 2.0 and untested and (0.0 <= dist_pct <= max_dist or ob_low <= pr <= hi_i):
+            if has_fvg and impulse_atr >= 2.0 and untested and (0.0 <= dist_pct <= max_dist or ob_low <= pr <= hi_i):
+                swept = hi_i >= max(float(c["high"]) for c in lb)
+                tag = "со свипом" if swept else "база пробоя"
                 cands.append({
                     "setup_type": "ВАЛИДНЫЙ ОБ + FVG",
                     "tf": tf_name,
@@ -294,20 +295,21 @@ def find_valid_ob(cs, pr, tf_name, htf_bias="NEUTRAL", max_dist=3.0, lookback_ba
                     "zh": hi_i,
                     "entry": ob_low,
                     "dist_pct": round(max(0.0, dist_pct), 2),
-                    "desc": f"Нетестированный медвежий ОБ + FVG (импульс {round(impulse_atr, 1)} ATR)"
+                    "desc": f"Нетестированный медвежий ОБ + FVG ({tag}, {round(impulse_atr, 1)} ATR)"
                 })
 
         if htf_bias != "DOWN" and pr > lo_i:
-            swept_low = lo_i <= min(float(c["low"]) for c in lb)
             has_fvg = any(i + k + 2 < len(cl) and float(cl[i + k + 2]["low"]) > float(cl[i + k]["high"]) for k in range(3))
             impulse_atr = (max(float(c["high"]) for c in post) - lo_i) / atr
             ob_high = max(float(cl[i]["open"]), float(cl[i]["close"]))
-            if ((ob_high - lo_i) / lo_i) > 0.05:
+            if ((ob_high - lo_i) / lo_i) > 0.055:
                 continue
             untested = all(float(c["low"]) > ob_high for c in post[1:])
             dist_pct = ((pr - ob_high) / pr) * 100
 
-            if swept_low and has_fvg and impulse_atr >= 2.0 and untested and (0.0 <= dist_pct <= max_dist or lo_i <= pr <= ob_high):
+            if has_fvg and impulse_atr >= 2.0 and untested and (0.0 <= dist_pct <= max_dist or lo_i <= pr <= ob_high):
+                swept = lo_i <= min(float(c["low"]) for c in lb)
+                tag = "со свипом" if swept else "база пробоя"
                 cands.append({
                     "setup_type": "ВАЛИДНЫЙ ОБ + FVG",
                     "tf": tf_name,
@@ -316,13 +318,14 @@ def find_valid_ob(cs, pr, tf_name, htf_bias="NEUTRAL", max_dist=3.0, lookback_ba
                     "zh": ob_high,
                     "entry": ob_high,
                     "dist_pct": round(max(0.0, dist_pct), 2),
-                    "desc": f"Нетестированный бычий ОБ + FVG (импульс {round(impulse_atr, 1)} ATR)"
+                    "desc": f"Нетестированный бычий ОБ + FVG ({tag}, {round(impulse_atr, 1)} ATR)"
                 })
 
     if not cands:
         return None
     cands.sort(key=lambda x: x["dist_pct"])
     return cands[0]
+
 def check_symbol(sym):
     gk = lambda iv, lm: sorted(d, key=lambda x: int(x["time"])) if (d := gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": iv, "limit": lm})) and len(d) >= 20 else []
     csd = gk("1d", 120)
@@ -336,12 +339,11 @@ def check_symbol(sym):
     cs4 = gk("4h", 180)
     if not cs4 or len(cs4) < 50:
         return None
-    s1 = gk("1h", 180)
+    s1 = gk("1h", 200)
     csw = gk("1w", 60)
 
     pr = float(cs4[-1]["close"])
     bias_1d = get_htf_bias(csd)
-    bias_4h = get_htf_bias(cs4)
     bias_1w = get_htf_bias(csw) if csw else "NEUTRAL"
     setups = []
 
@@ -352,11 +354,11 @@ def check_symbol(sym):
     for fn in (lambda: find_sr_flip(csd, pr, "1D", 4, 3.0), lambda: find_valid_ob(csd, pr, "1D", bias_1w, 3.0, 90)):
         if (s := fn()):
             setups.append((3, s))
-    for fn in (lambda: find_sr_flip(cs4, pr, "4H", 5, 2.5), lambda: find_valid_ob(cs4, pr, "4H", bias_1d, 2.5, 140)):
+    for fn in (lambda: find_sr_flip(cs4, pr, "4H", 5, 2.8), lambda: find_valid_ob(cs4, pr, "4H", bias_1d, 2.8, 150)):
         if (s := fn()):
             setups.append((2, s))
-    if s1 and bias_1d != "NEUTRAL" and bias_4h == bias_1d:
-        s_1h = find_valid_ob(s1, pr, "1H", bias_4h, 2.0, 160)
+    if s1:
+        s_1h = find_valid_ob(s1, pr, "1H", bias_1d, 2.5, 180)
         if s_1h:
             setups.append((1, s_1h))
 
@@ -456,3 +458,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
