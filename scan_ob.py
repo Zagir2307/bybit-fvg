@@ -185,8 +185,8 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0:return None
-    min_drop=atr*2.5 if tf_name=="1H" else (atr*2.0 if strict else atr*0.75)
-    max_app=atr*3.0 if tf_name=="1H" else atr*3.2
+    min_drop=atr*2.2 if tf_name=="1H" else (atr*2.0 if strict else atr*0.75)
+    max_app=atr*4.5 if tf_name=="1H" else atr*3.2
     min_bars=4 if tf_name=="1H" else (3 if strict else 2)
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if (pr-hl)<min_drop or pos<0.08:return None
@@ -209,7 +209,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if fk is None or len(cs[i+1:-2])<min_bars:continue
         min_l=min(float(c["low"]) for c in cs[i+1:-2])
         if (sh-min_l)<min_drop:continue
-        if strict and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
+        if strict and tf_name!="1H" and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
         if not strict and tf_name=="1D" and (len(cs)-1-i)>5 and ((sh-min_l)/sh)*100<12.0:continue
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
         if (strict and mi<1) or max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.999:continue
@@ -219,7 +219,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if len(cs[i+1:-2][mi:])>1 and any(float(c["high"])>=retest_lvl for c in cs[i+1:-2][mi+1:]):continue
         eqh=any(abs(float(c["high"])-sh)/sh<=0.02 for idx,c in enumerate(cs[max(0,i-35):-1],start=max(0,i-35)) if abs(idx-i)>=3 and float(c["high"])>=sh*0.98)
         dist=((sh-pr)/sh)*100
-        max_d=3.5 if tf_name=="1H" else 6.0
+        max_d=5.5 if tf_name=="1H" else 6.0
         if not swp and ((sh-pr)>max_app or dist>max_d):continue
         if swp and (((hi-sh)/sh)*100>3.5 or max(0.0,dist)>1.5):continue
         lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh*1.02
@@ -231,18 +231,32 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
 def find_htf_fvg_fill(ks,pr,tf_name,lookback=60):
     if not ks or len(ks)<5 or pr<=0:return None
     cands=list()
-    for j in range(max(2,len(ks)-lookback),len(ks)-1):
+    cur_hi=max(float(ks[-1]["high"]),float(ks[-2]["high"]),pr)
+    for j in range(max(2,len(ks)-lookback),len(ks)):
         c1l=float(ks[j-2]["low"])
         c3h=float(ks[j]["high"])
         gap=c1l-c3h
-        if gap<=0 or (gap/c3h)*100<0.5:continue
-        prev_max=max((float(c["high"]) for c in ks[j+1:-2]),default=0.0)
-        if prev_max>=c3h+gap*0.85:continue
-        cur_hi=max(float(ks[-1]["high"]),float(ks[-2]["high"]),pr)
-        fill_pct=((cur_hi-c3h)/gap)*100
-        rem_pct=round(((c1l-pr)/pr)*100,2)
-        if 90.0<=fill_pct<=105.0 and -1.0<=rem_pct<=5.5:
-            cands.append({"tf":tf_name,"gl":c3h,"gh":c1l,"fill":round(min(100.0,fill_pct),1),"dist":max(0.0,rem_pct),"st":f"🧲 <b>ПЕРЕКРЫТИЕ [{tf_name}] FVG НА {round(min(100.0,fill_pct),0)}%</b> (верх разрыва <code>{fmt(c1l)}</code>, до верха <b>{max(0.0,rem_pct)}%</b>)","md":f"📉 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМБАЛАНСА (ШОРТ от верха FVG)</b>"})
+        if gap>0 and (gap/c3h)*100>=0.5:
+            prev_max=max((float(c["high"]) for c in ks[j+1:-2]),default=0.0) if j+1<len(ks)-2 else 0.0
+            if prev_max<c3h+gap*0.85:
+                fill_pct=((cur_hi-c3h)/gap)*100
+                rem_pct=round(((c1l-pr)/pr)*100,2)
+                if 90.0<=fill_pct<=145.0 and -3.0<=rem_pct<=5.5:
+                    disp_fill=min(100,int(round(fill_pct)))
+                    cands.append({"tf":tf_name,"gl":c3h,"gh":c1l,"fill":disp_fill,"dist":round(abs(rem_pct),2),"st":f"🧲 <b>ПЕРЕКРЫТИЕ [{tf_name}] FVG НА {disp_fill}%</b> (верх разрыва <code>{fmt(c1l)}</code>, до верха <b>{max(0.0,rem_pct)}%</b>)","md":f"📉 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМБАЛАНСА (ШОРТ от верха FVG)</b>"})
+
+        op_j,cl_j=float(ks[j]["open"]),float(ks[j]["close"])
+        body=op_j-cl_j
+        min_body_pct=5.0 if tf_name=="1D" else 8.0
+        if body>0 and (body/cl_j)*100>=min_body_pct and j+1<len(ks):
+            prev_max=max((float(c["high"]) for c in ks[j+1:-2]),default=0.0) if j+1<len(ks)-2 else 0.0
+            if prev_max<cl_j+body*0.80:
+                fill_pct=((cur_hi-cl_j)/body)*100
+                rem_pct=round(((op_j-pr)/pr)*100,2)
+                if 90.0<=fill_pct<=115.0 and -2.5<=rem_pct<=5.5:
+                    disp_fill=min(100,int(round(fill_pct)))
+                    cands.append({"tf":tf_name,"gl":cl_j,"gh":op_j,"fill":disp_fill,"dist":round(abs(rem_pct),2),"st":f"🧲 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМПУЛЬСА НА {disp_fill}%</b> (верх свечи <code>{fmt(op_j)}</code>, до верха <b>{max(0.0,rem_pct)}%</b>)","md":f"📉 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМПУЛЬСНОГО СЛИВА (ШОРТ от верха)</b>"})
+
     if not cands:return None
     cands.sort(key=lambda x:x["dist"])
     return cands[0]
@@ -289,11 +303,11 @@ def find_first_sr_flip(cs,pr,tf_name,swing_len=4,max_dist=4.5):
     return cands[0]
 def check_ob(sym):
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
-    if not rd or len(rd)<30:return None
+    if not rd or len(rd)<15:return None
     csd=sorted(rd,key=lambda x:int(x["time"]))
 
-    # 1. Долгосрочная дневная корреляция с BTC за последние 60 дней (2 месяца)
-    r_1d=calc_corr_series(BTC_1D,csd,60,25)
+    # 1. Долгосрочная дневная корреляция с BTC за последние 60 дней
+    r_1d=calc_corr_series(BTC_1D,csd,60,10)
     if r_1d is None or abs(round(r_1d,2))>MAX_BTC_CORR:return None
 
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
@@ -310,18 +324,18 @@ def check_ob(sym):
 
     w_txt=f" | 1W: <b>{round(r_1w,2)}</b>" if r_1w is not None else " (новая монета)"
     bt=f"✅ <b>Глобально автономна от BTC</b> (1D 60д: <b>{round(r_1d,2)}</b>{w_txt})"
-    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":180})
+    r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":350})
     s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=25 else list()
 
-    # 1. ПРИОРИТЕТ №1: Перекрытие недельного (1W) или дневного (1D) имбаланса от 90% (удержание в зоне до 5.5%)
+    # 1. Перекрытие недельного (1W) или дневного (1D) имбаланса/импульса от 90%
     fvg_w=find_htf_fvg_fill(csw,pr,"1W",40) if csw else None
     fvg_d=find_htf_fvg_fill(csd,pr,"1D",60) if csd else None
     fvg_hit=fvg_w or fvg_d
     if fvg_hit:
         gl,gh=fvg_hit["gl"],fvg_hit["gh"]
-        dp,tot=depth_info(sym,gh*0.995,gh*1.005,pr,cs,s1,"SHORT")
-        sc_txt=f"✅ Имбаланс [{fvg_hit['tf']}] перекрыт на <b>{fvg_hit['fill']}%</b> — цена в зоне реакции под верхом FVG"
-        return {"s":disp_name(sym),"tf":fvg_hit["tf"],"st":fvg_hit["st"],"pb":fvg_hit["dist"],"obl":fmt(gl),"obh":fmt(gh),"tgt":"Ждём реакцию вниз от верха FVG","dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":sc_txt,"bt":bt,"md":fvg_hit["md"]}
+        dp,tot=depth_info(sym,gh*0.995,gh*1.02,pr,cs,s1,"SHORT")
+        sc_txt=f"✅ Зона [{fvg_hit['tf']}] перекрыта на <b>{fvg_hit['fill']}%</b> — цена у верхней границы"
+        return {"s":disp_name(sym),"tf":fvg_hit["tf"],"st":fvg_hit["st"],"pb":fvg_hit["dist"],"obl":fmt(gl),"obh":fmt(gh),"tgt":"Ждём реакцию вниз от верха зоны","dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":sc_txt,"bt":bt,"md":fvg_hit["md"]}
 
     # 2. Ранний подход снизу к неснятому недельному (до 6.0%) или дневному (до 5.0%) хаю
     app_w=find_htf_high_approach(csw,pr,"1W",55,6.0) if csw else None
@@ -333,9 +347,9 @@ def check_ob(sym):
         sc_txt="✅ Цена подходит снизу к неснятому старшему хаю (ликвидность ещё не снята)"
         return {"s":disp_name(sym),"tf":app["tf"],"st":app["st"],"pb":app["dist"],"obl":fmt(lvl),"obh":fmt(lvl),"tgt":"Ждём закол / реакцию вниз","dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":sc_txt,"bt":bt,"md":app["md"]}
 
-    # 3. Строгие Bearish OB + структурный хай на 1H / 4H / 1D / 1W
+    # 3. Строгие Bearish OB + структурный хай на 1H / 4H / 1D / 1W (для 1H не блокируемся старшими хаями выше)
     hi_1h=max(float(s1[-1]["high"]),float(s1[-2]["high"])) if len(s1)>=2 else hi
-    ob1=scan_tf(s1,pr,hi_1h,160,6,True,"1H") if len(s1)>=30 else None
+    ob1=scan_tf(s1,pr,hi_1h,300,6,True,"1H") if len(s1)>=30 else None
     ob4=scan_tf(cs,pr,hi,320,7,True,"4H")
     obd=scan_tf(csd,pr,max(float(csd[-1]["high"]),float(csd[-2]["high"])),160,3,False,"1D") if csd else None
     obw=scan_tf(csw,pr,float(csw[-1]["high"]),70,2,False,"1W") if csw else None
@@ -343,8 +357,8 @@ def check_ob(sym):
     if cands:
         base=ob4 if ob4 else (obd if obd else (obw if obw else ob1))
         obh,obl=base["obh"],base["obl"]
-        has_4h_above=(base["tf"]=="1H" and bool(unmit_highs(cs,obh,0.04)))
-        if not has_4h_above and not unmit_highs(csd,obh,0.03) and not unmit_highs(csw,obh,0.03):
+        blocked_above=(base["tf"]!="1H") and (bool(unmit_highs(csd,obh,0.03)) or bool(unmit_highs(csw,obh,0.03)))
+        if not blocked_above:
             synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
             obtf="+".join(synced) if synced else base["tf"]
             extra=list()
