@@ -8,7 +8,7 @@ CID = os.environ["CHAT_ID"].strip().strip("<>")
 REL = os.environ.get("RELAY_URL", "").strip().rstrip("/")
 
 MIN_VOL = 300000.0
-MAX_BTC_CORR = 0.25
+MAX_BTC_CORR = 0.30
 MAX_DIST_PCT = 3.0
 
 H = "https://"
@@ -119,20 +119,20 @@ def vol_1h(s1, cs4, direction="SHORT"):
     rt = round(max(ar, cp, mb * ab) / ab, 2)
     um = max(ar, ab) / 60.0
     if rt >= 1.8 or mb >= 2.0:
-        return um, f"🚨 <b>1H объём x{rt} — ВЫСОКИЙ РИСК ПРОБОЯ УРОВНЯ!</b>"
+        return um, f"🚨 <b>1H объём x{rt} — ВЫСОКИЙ РИСК ПРОБОЯ ЗОНЫ!</b>"
     if rt >= 1.25:
-        return um, f"⚡ 1H объём x{rt} — напор на уровень повышен"
+        return um, f"⚡ 1H объём x{rt} — напор на зону повышен"
     return um, f"🛡 1H объём x{rt} — напор слабый (отбой вероятнее)"
 
 def wall_sz(m):
     return "ОГРОМНАЯ" if m >= 10 else ("КРУПНАЯ" if m >= 3 else ("СРЕДНЯЯ" if m >= 1 else "МЕЛКАЯ"))
 
-def depth_info(sym, lvl, pr, cs4, s1, direction="SHORT"):
+def depth_info(sym, zl, zh, pr, cs4, s1, direction="SHORT"):
     cl, tot, wl, ac = sym.replace("-", ""), 0.0, [], []
     side = "asks" if direction == "SHORT" else "bids"
     slbl = "продаж" if direction == "SHORT" else "покупок"
     exs = ("Binance", "Bybit", "OKX", "Bitget", "Gate", "BingX")
-    ol, oh = lvl * 0.996, lvl * 1.004
+    ol, oh = zl * 0.996, zh * 1.004
     with ThreadPoolExecutor(max_workers=6) as pool:
         futs = {ex: pool.submit(book_ex, ex, sym, cl, side) for ex in exs}
         for ex, fut in futs.items():
@@ -150,7 +150,7 @@ def depth_info(sym, lvl, pr, cs4, s1, direction="SHORT"):
     um, v1h = vol_1h(s1, cs4, direction)
     exl = "/".join(ac) or "нет связи"
     if not wl:
-        return f"🧱 На уровне крупных стен нет\n  {v1h}\n  🌐 Биржи: {exl}", 0.0
+        return f"🧱 В зоне крупных стен нет\n  {v1h}\n  🌐 Биржи: {exl}", 0.0
     wl.sort(reverse=True)
     wu, wp, rt, sh, ex = next(iter(wl))
     em = round(tot / um, 1) if um > 0 else 0
@@ -166,9 +166,9 @@ def depth_info(sym, lvl, pr, cs4, s1, direction="SHORT"):
         pct = min(100, int(rem / wu * 100)) if rem_a else 0
         if rem >= wu * 0.6:
             pf = "🔥 <b>ДВОЙНАЯ СТЕНА" if len(bx) > 1 else "🧱 <b>СТЕНА"
-            return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}\n  🛡 Запас {slbl} у уровня: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt, 1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}", tot
+            return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}\n  🛡 Запас {slbl} у зоны: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt, 1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}", tot
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}", max(0.0, tot - wu)
-    return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас {slbl} у уровня: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}", tot
+    return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас {slbl} у зоны: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}", tot
 
 def calc_btc_corr(csd):
     if len(BTC_1D) < 25 or len(csd) < 25:
@@ -182,17 +182,32 @@ def calc_btc_corr(csd):
     dx = sum((x - mx) ** 2 for x, _ in pr)
     dy = sum((y - my) ** 2 for _, y in pr)
     return sum((x - mx) * (y - my) for x, y in pr) / ((dx * dy) ** 0.5) if dx > 0 and dy > 0 else 0.0
-def find_sr_flip(cs, pr, tf_name, swing_len=5, max_dist=3.0):
+
+def calc_atr(cs, n=14):
+    sub = cs[-n - 1:-1] if len(cs) > n + 1 else cs[:-1]
+    trs = [max(float(sub[k]["high"]) - float(sub[k]["low"]), abs(float(sub[k]["high"]) - float(sub[k - 1]["close"])), abs(float(sub[k]["low"]) - float(sub[k - 1]["close"]))) for k in range(1, len(sub))]
+    return sum(trs) / len(trs) if trs else 0.0
+
+def get_htf_bias(cs):
+    if not cs or len(cs) < 25:
+        return "NEUTRAL"
+    closes = [float(c["close"]) for c in cs[:-1]]
+    ema20 = sum(closes[-20:]) / 20
+    ema50 = sum(closes[-50:]) / len(closes[-50:])
+    if closes[-1] > ema20 and ema20 >= ema50 * 0.99:
+        return "UP"
+    if closes[-1] < ema20 and ema20 <= ema50 * 1.01:
+        return "DOWN"
+    return "NEUTRAL"
+def find_sr_flip(cs, pr, tf_name, swing_len=4, max_dist=3.0):
     if not cs or len(cs) < swing_len * 3 + 5 or pr <= 0:
         return None
     cands = []
     for i in range(swing_len, len(cs) - swing_len - 3):
-        hi_i = float(cs[i]["high"])
-        lo_i = float(cs[i]["low"])
+        hi_i, lo_i = float(cs[i]["high"]), float(cs[i]["low"])
 
         is_swing_low = all(lo_i <= float(cs[i - j]["low"]) for j in range(1, swing_len + 1)) and \
                        all(lo_i <= float(cs[i + j]["low"]) for j in range(1, swing_len + 1))
-
         if is_swing_low and pr < lo_i:
             dist_pct = ((lo_i - pr) / pr) * 100
             if 0.15 <= dist_pct <= max_dist:
@@ -200,21 +215,22 @@ def find_sr_flip(cs, pr, tf_name, swing_len=5, max_dist=3.0):
                 if break_idx is not None:
                     post_break = cs[break_idx + 1:-1]
                     if len(post_break) >= 2:
-                        min_after = min(float(c["low"]) for c in post_break)
-                        drop_pct = ((lo_i - min_after) / lo_i) * 100
+                        drop_pct = ((lo_i - min(float(c["low"]) for c in post_break)) / lo_i) * 100
                         never_touched = all(float(c["high"]) < lo_i * 0.992 for c in post_break)
-                        if drop_pct >= 4.0 and never_touched:
+                        if drop_pct >= 2.8 and never_touched:
                             cands.append({
+                                "setup_type": "ЗЕРКАЛЬНЫЙ УРОВЕНЬ",
                                 "tf": tf_name,
                                 "dir": "SHORT",
-                                "level": lo_i,
+                                "zl": lo_i,
+                                "zh": lo_i,
+                                "entry": lo_i,
                                 "dist_pct": round(dist_pct, 2),
                                 "desc": "Первый чистый ретест пробитой поддержки (снизу)"
                             })
 
         is_swing_high = all(hi_i >= float(cs[i - j]["high"]) for j in range(1, swing_len + 1)) and \
                         all(hi_i >= float(cs[i + j]["high"]) for j in range(1, swing_len + 1))
-
         if is_swing_high and pr > hi_i:
             dist_pct = ((pr - hi_i) / pr) * 100
             if 0.15 <= dist_pct <= max_dist:
@@ -222,14 +238,16 @@ def find_sr_flip(cs, pr, tf_name, swing_len=5, max_dist=3.0):
                 if break_idx is not None:
                     post_break = cs[break_idx + 1:-1]
                     if len(post_break) >= 2:
-                        max_after = max(float(c["high"]) for c in post_break)
-                        pump_pct = ((max_after - hi_i) / hi_i) * 100
+                        pump_pct = ((max(float(c["high"]) for c in post_break) - hi_i) / hi_i) * 100
                         never_touched = all(float(c["low"]) > hi_i * 1.008 for c in post_break)
-                        if pump_pct >= 4.0 and never_touched:
+                        if pump_pct >= 2.8 and never_touched:
                             cands.append({
+                                "setup_type": "ЗЕРКАЛЬНЫЙ УРОВЕНЬ",
                                 "tf": tf_name,
                                 "dir": "LONG",
-                                "level": hi_i,
+                                "zl": hi_i,
+                                "zh": hi_i,
+                                "entry": hi_i,
                                 "dist_pct": round(dist_pct, 2),
                                 "desc": "Первый чистый ретест пробитого сопротивления (сверху)"
                             })
@@ -239,6 +257,72 @@ def find_sr_flip(cs, pr, tf_name, swing_len=5, max_dist=3.0):
     cands.sort(key=lambda x: x["dist_pct"])
     return cands[0]
 
+def find_valid_ob(cs, pr, tf_name, htf_bias="NEUTRAL", max_dist=3.0, lookback_bars=120):
+    if not cs or len(cs) < 35 or pr <= 0:
+        return None
+    atr = calc_atr(cs)
+    if atr <= 0:
+        return None
+    cl = cs[:-1]
+    cands = []
+
+    for i in range(len(cl) - 4, max(8, len(cl) - lookback_bars), -1):
+        hi_i, lo_i = float(cl[i]["high"]), float(cl[i]["low"])
+        if hi_i <= lo_i:
+            continue
+        lb = cl[max(0, i - 8):i]
+        post = cl[i + 1:]
+        if len(lb) < 4 or len(post) < 3:
+            continue
+
+        if htf_bias != "UP" and pr < hi_i:
+            swept_high = hi_i >= max(float(c["high"]) for c in lb)
+            has_fvg = any(i + k + 2 < len(cl) and float(cl[i + k + 2]["high"]) < float(cl[i + k]["low"]) for k in range(3))
+            impulse_atr = (hi_i - min(float(c["low"]) for c in post)) / atr
+            ob_low = min(float(cl[i]["open"]), float(cl[i]["close"]))
+            if ((hi_i - ob_low) / hi_i) > 0.05:
+                continue
+            untested = all(float(c["high"]) < ob_low for c in post[1:])
+            dist_pct = ((ob_low - pr) / pr) * 100
+
+            if swept_high and has_fvg and impulse_atr >= 2.0 and untested and (0.0 <= dist_pct <= max_dist or ob_low <= pr <= hi_i):
+                cands.append({
+                    "setup_type": "ВАЛИДНЫЙ ОБ + FVG",
+                    "tf": tf_name,
+                    "dir": "SHORT",
+                    "zl": ob_low,
+                    "zh": hi_i,
+                    "entry": ob_low,
+                    "dist_pct": round(max(0.0, dist_pct), 2),
+                    "desc": f"Нетестированный медвежий ОБ + FVG (импульс {round(impulse_atr, 1)} ATR)"
+                })
+
+        if htf_bias != "DOWN" and pr > lo_i:
+            swept_low = lo_i <= min(float(c["low"]) for c in lb)
+            has_fvg = any(i + k + 2 < len(cl) and float(cl[i + k + 2]["low"]) > float(cl[i + k]["high"]) for k in range(3))
+            impulse_atr = (max(float(c["high"]) for c in post) - lo_i) / atr
+            ob_high = max(float(cl[i]["open"]), float(cl[i]["close"]))
+            if ((ob_high - lo_i) / lo_i) > 0.05:
+                continue
+            untested = all(float(c["low"]) > ob_high for c in post[1:])
+            dist_pct = ((pr - ob_high) / pr) * 100
+
+            if swept_low and has_fvg and impulse_atr >= 2.0 and untested and (0.0 <= dist_pct <= max_dist or lo_i <= pr <= ob_high):
+                cands.append({
+                    "setup_type": "ВАЛИДНЫЙ ОБ + FVG",
+                    "tf": tf_name,
+                    "dir": "LONG",
+                    "zl": lo_i,
+                    "zh": ob_high,
+                    "entry": ob_high,
+                    "dist_pct": round(max(0.0, dist_pct), 2),
+                    "desc": f"Нетестированный бычий ОБ + FVG (импульс {round(impulse_atr, 1)} ATR)"
+                })
+
+    if not cands:
+        return None
+    cands.sort(key=lambda x: x["dist_pct"])
+    return cands[0]
 def check_symbol(sym):
     gk = lambda iv, lm: sorted(d, key=lambda x: int(x["time"])) if (d := gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": iv, "limit": lm})) and len(d) >= 20 else []
     csd = gk("1d", 120)
@@ -252,21 +336,29 @@ def check_symbol(sym):
     cs4 = gk("4h", 180)
     if not cs4 or len(cs4) < 50:
         return None
+    s1 = gk("1h", 180)
     csw = gk("1w", 60)
 
     pr = float(cs4[-1]["close"])
+    bias_1d = get_htf_bias(csd)
+    bias_4h = get_htf_bias(cs4)
+    bias_1w = get_htf_bias(csw) if csw else "NEUTRAL"
     setups = []
 
     if csw:
-        sw = find_sr_flip(csw, pr, "1W", swing_len=3, max_dist=3.5)
-        if sw:
-            setups.append((3, sw))
-    sd = find_sr_flip(csd, pr, "1D", swing_len=4, max_dist=3.0)
-    if sd:
-        setups.append((2, sd))
-    s4 = find_sr_flip(cs4, pr, "4H", swing_len=5, max_dist=2.0)
-    if s4:
-        setups.append((1, s4))
+        for fn in (lambda: find_sr_flip(csw, pr, "1W", 3, 3.5), lambda: find_valid_ob(csw, pr, "1W", "NEUTRAL", 3.5, 45)):
+            if (s := fn()):
+                setups.append((4, s))
+    for fn in (lambda: find_sr_flip(csd, pr, "1D", 4, 3.0), lambda: find_valid_ob(csd, pr, "1D", bias_1w, 3.0, 90)):
+        if (s := fn()):
+            setups.append((3, s))
+    for fn in (lambda: find_sr_flip(cs4, pr, "4H", 5, 2.5), lambda: find_valid_ob(cs4, pr, "4H", bias_1d, 2.5, 140)):
+        if (s := fn()):
+            setups.append((2, s))
+    if s1 and bias_1d != "NEUTRAL" and bias_4h == bias_1d:
+        s_1h = find_valid_ob(s1, pr, "1H", bias_4h, 2.0, 160)
+        if s_1h:
+            setups.append((1, s_1h))
 
     if not setups:
         return None
@@ -274,17 +366,17 @@ def check_symbol(sym):
     setups.sort(key=lambda x: (x[0], -x[1]["dist_pct"]), reverse=True)
     tf_w, best = setups[0]
 
-    r1 = gbx("/openApi/swap/v3/quote/klines", {"symbol": sym, "interval": "1h", "limit": 30})
-    s1 = sorted(r1, key=lambda x: int(x["time"])) if r1 else []
-
-    dp, tot = depth_info(sym, best["level"], pr, cs4, s1, best["dir"])
+    dp, tot = depth_info(sym, best["zl"], best["zh"], pr, cs4, s1, best["dir"])
     fr = fund_tag(sym, best["dir"])
+
+    z_str = f"<code>{fmt(best['zl'])}</code>" if best["zl"] == best["zh"] else f"<code>{fmt(best['zl'])}</code> – <code>{fmt(best['zh'])}</code>"
 
     return {
         "s": sym.replace("-", ""),
         "dir": best["dir"],
+        "stype": best["setup_type"],
         "tf": best["tf"],
-        "level": fmt(best["level"]),
+        "z_str": z_str,
         "dist_pct": best["dist_pct"],
         "desc": best["desc"],
         "r_btc": round(r_btc, 2),
@@ -342,21 +434,21 @@ def main():
 
     res = [r for r in ThreadPoolExecutor(max_workers=12).map(check_symbol, syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} пар (дневная корр. с BTC от -{MAX_BTC_CORR} до +{MAX_BTC_CORR}). Чистых первых ретестов зеркальных уровней 4H/1D/1W сейчас нет.")
+        tg(f"Проверено {len(syms)} пар (1D корр. BTC ±{MAX_BTC_CORR}). Чистых зеркальных уровней и валидных ОБ+FVG сейчас нет.")
         return
 
     res.sort(key=lambda x: (x["tf_weight"], x["vol"] > 0, -x["dist_pct"]), reverse=True)
 
-    lines = [f"🎯 <b>ЧИСТЫЕ ЗЕРКАЛЬНЫЕ УРОВНИ [4H / 1D / 1W]</b>\n<i>Автономные от BTC (1D корр. ±{MAX_BTC_CORR}) | Проверено: {len(syms)} | Найдено: {len(res)}</i>\n"]
+    lines = [f"🎯 <b>СТАРШИЕ ЗОНЫ [1H / 4H / 1D / 1W]</b>\n<i>Автономные от BTC (1D корр. ±{MAX_BTC_CORR}) | Проверено: {len(syms)} | Найдено: {len(res)}</i>\n"]
     for r in res:
         d_badge = "🟢 <b>ПОДХОД К ЛОНГУ</b>" if r["dir"] == "LONG" else "🔴 <b>ПОДХОД К ШОРТУ</b>"
         fr_line = f"\n  {r['fr']}" if r["fr"] else ""
 
         lines.append(
             f"<b>{r['s']}</b> | {d_badge}\n"
-            f"⏱ Таймфрейм уровня: <b>[{r['tf']}]</b> | 📏 До уровня: <b>{r['dist_pct']}%</b>\n"
-            f"📍 Зеркальный уровень: <code>{r['level']}</code> (текущая: <code>{r['pr']}</code>)\n"
-            f"📝 Контекст: {r['desc']} | 🔗 1D корр. BTC: <b>{r['r_btc']}</b>\n"
+            f"📌 Сетап: <b>{r['stype']} [{r['tf']}]</b> | 📏 Дистанция: <b>{r['dist_pct']}%</b>\n"
+            f"📍 Зона: {r['z_str']} (текущая: <code>{r['pr']}</code>)\n"
+            f"📝 {r['desc']} | 🔗 1D корр. BTC: <b>{r['r_btc']}</b>\n"
             f"  {r['dp']}{fr_line}\n"
             f"────────────────────"
         )
