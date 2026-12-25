@@ -6,7 +6,7 @@ if BOT.lower().startswith("bot"):BOT=BOT[3:].strip()
 CID=os.environ["CHAT_ID"].strip().strip("<>")
 REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
 MIN_VOL=300000.0
-MAX_BTC_CORR=0.25
+MAX_BTC_CORR=0.35
 H="https://"
 BX=H+"open-api."+"bingx"+".com"
 BN=[H+f"fapi{i}."+"binance"+".com" for i in ("","1","2","3","4")]
@@ -229,6 +229,25 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         return {"st":st,"pb":round(max(0.0,dist),1),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name}
     return None
 
+def find_htf_fvg_fill(ks,pr,tf_name,lookback=60):
+    if not ks or len(ks)<5 or pr<=0:return None
+    cands=list()
+    for j in range(max(2,len(ks)-lookback),len(ks)-1):
+        c1l=float(ks[j-2]["low"])
+        c3h=float(ks[j]["high"])
+        gap=c1l-c3h
+        if gap<=0 or (gap/c3h)*100<0.5:continue
+        prev_max=max((float(c["high"]) for c in ks[j+1:-1]),default=0.0)
+        if prev_max>=c1l*0.998:continue
+        cur_max=max(prev_max,float(ks[-1]["high"]),pr)
+        fill_pct=((cur_max-c3h)/gap)*100
+        if 90.0<=fill_pct<=99.5 and pr<=c1l:
+            rem_pct=round(((c1l-pr)/pr)*100,2)
+            cands.append({"tf":tf_name,"gl":c3h,"gh":c1l,"fill":round(fill_pct,1),"dist":rem_pct,"st":f"🧲 <b>ПЕРЕКРЫТИЕ [{tf_name}] FVG НА {round(fill_pct,0)}%</b> (верх разрыва <code>{fmt(c1l)}</code>, осталось <b>{rem_pct}%</b>)","md":f"📉 <b>ФИНАЛ ЗАПОЛНЕНИЯ [{tf_name}] ИМБАЛАНСА (ШОРТ от верха FVG)</b>"})
+    if not cands:return None
+    cands.sort(key=lambda x:-x["fill"])
+    return cands[0]
+
 def find_htf_high_approach(ks,pr,tf_name,lookback=60,max_dist=5.0):
     if not ks or len(ks)<6 or pr<=0:return None
     cur_hi=float(ks[-1]["high"])
@@ -281,7 +300,7 @@ def check_ob(sym):
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=7 else list()
 
-    # 2. Если монета торгуется давно — проверяем ещё и недельную корреляцию за ~полгода (25 недель)
+    # 2. Недельная корреляция за ~полгода (25 недель)
     r_1w=calc_corr_series(BTC_1W,csw,25,12) if len(csw)>=12 else None
     if r_1w is not None and abs(round(r_1w,2))>MAX_BTC_CORR:return None
 
@@ -305,7 +324,17 @@ def check_ob(sym):
         sc_txt="✅ Цена подходит снизу к неснятому старшему хаю (ликвидность ещё не снята)"
         return {"s":disp_name(sym),"tf":app["tf"],"st":app["st"],"pb":app["dist"],"obl":fmt(lvl),"obh":fmt(lvl),"tgt":"Ждём закол / реакцию вниз","dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":sc_txt,"bt":bt,"md":app["md"]}
 
-    # 2. Строгие Bearish OB + структурный хай на 1H / 4H / 1D / 1W
+    # 2. Перекрытие недельного (1W) или дневного (1D) имбаланса от 90%
+    fvg_w=find_htf_fvg_fill(csw,pr,"1W",40) if csw else None
+    fvg_d=find_htf_fvg_fill(csd,pr,"1D",60) if csd else None
+    fvg_hit=fvg_w or fvg_d
+    if fvg_hit:
+        gl,gh=fvg_hit["gl"],fvg_hit["gh"]
+        dp,tot=depth_info(sym,gh*0.995,gh*1.005,pr,cs,s1,"SHORT")
+        sc_txt=f"✅ Имбаланс [{fvg_hit['tf']}] перекрыт на <b>{fvg_hit['fill']}%</b> — цена у верхней границы"
+        return {"s":disp_name(sym),"tf":fvg_hit["tf"],"st":fvg_hit["st"],"pb":fvg_hit["dist"],"obl":fmt(gl),"obh":fmt(gh),"tgt":"Ждём реакцию вниз от верха FVG","dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":sc_txt,"bt":bt,"md":fvg_hit["md"]}
+
+    # 3. Строгие Bearish OB + структурный хай на 1H / 4H / 1D / 1W
     hi_1h=max(float(s1[-1]["high"]),float(s1[-2]["high"])) if len(s1)>=2 else hi
     ob1=scan_tf(s1,pr,hi_1h,160,6,True,"1H") if len(s1)>=30 else None
     ob4=scan_tf(cs,pr,hi,320,7,True,"4H")
@@ -315,7 +344,6 @@ def check_ob(sym):
     if cands:
         base=ob4 if ob4 else (obd if obd else (obw if obw else ob1))
         obh,obl=base["obh"],base["obl"]
-        # Защита: выше не должно быть неснятых хаёв ни на 4H (если блок 1H), ни на 1D/1W
         has_4h_above=(base["tf"]=="1H" and bool(unmit_highs(cs,obh,0.04)))
         if not has_4h_above and not unmit_highs(csd,obh,0.03) and not unmit_highs(csw,obh,0.03):
             synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
@@ -333,7 +361,7 @@ def check_ob(sym):
                 dp,tot=depth_info(sym,obl,obh,pr,cs,s1,"SHORT")
                 return {"s":disp_name(sym),"tf":obtf,"st":base["st"],"pb":base["pb"],"obl":fmt(obl),"obh":fmt(obh),"tgt":tgt,"dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":senior_ctx(sym,csw,csd,obl,obh,pr,extra),"bt":bt,"md":base["md"]}
 
-    # 3. Первый чистый ретест зеркального уровня на 1W (5.5%) / 1D (4.5%) / 4H (3.5%)
+    # 4. Первый чистый ретест зеркального уровня на 1W (5.5%) / 1D (4.5%) / 4H (3.5%)
     sr_w=find_first_sr_flip(csw,pr,"1W",3,5.5) if csw else None
     sr_d=find_first_sr_flip(csd,pr,"1D",4,4.5) if csd else None
     sr_4=find_first_sr_flip(cs,pr,"4H",5,3.5)
@@ -368,6 +396,6 @@ def main():
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} крипто-пар [1H+4H+1D+1W] (глобальная корр. BTC 1D/1W ±{MAX_BTC_CORR}, объём ≥300K). Подходящих сетапов сейчас нет.");return
     res.sort(key=lambda x:x["vol"],reverse=True)
-    tg("\n".join([f"🎯 <b>[КРИПТА] Подходы к 1D/1W хаям + OB [1H-1W] + Зеркалки</b> (глобально автономны от BTC ±{MAX_BTC_CORR}, проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  Зона: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    tg("\n".join([f"🎯 <b>[КРИПТА] Хаи 1D/1W + FVG 90% + OB [1H-1W] + Зеркалки</b> (автономны от BTC ±{MAX_BTC_CORR}, проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  Зона: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 if __name__=="__main__":main()
