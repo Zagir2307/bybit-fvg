@@ -58,7 +58,6 @@ def pa(rows, m=1.0):
         if p > 0 and q > 0:
             out.append((p, p * q * m))
     return out
-
 def book_ex(ex, sym, cl, side="asks"):
     bk = "a" if side == "asks" else "b"
     if ex == "Binance":
@@ -105,7 +104,6 @@ def fund_tag(sym, direction="SHORT"):
     if direction == "SHORT":
         return f"🚨 <b>Фандинг [{ex}] {round(fr, 2)}%{ts} — риск сквиза!</b>" if fr <= -0.15 else (f"✅ Фандинг [{ex}] +{round(fr, 3)}%{ts}" if fr >= 0.03 else f"💰 Фандинг [{ex}] {round(fr, 3)}%{ts}")
     return f"🚨 <b>Фандинг [{ex}] +{round(fr, 2)}%{ts} — перегретый лонг!</b>" if fr >= 0.15 else (f"✅ Фандинг [{ex}] {round(fr, 3)}%{ts}" if fr <= -0.03 else f"💰 Фандинг [{ex}] {round(fr, 3)}%{ts}")
-
 def vol_1h(s1, cs4, direction="SHORT"):
     qv = lambda c: float(c.get("quoteVolume", 0)) or float(c.get("volume", 0)) * float(c["close"])
     if not s1 or len(s1) < 6:
@@ -184,12 +182,11 @@ def calc_btc_corr(csd):
     dx = sum((x - mx) ** 2 for x, _ in pr)
     dy = sum((y - my) ** 2 for _, y in pr)
     return sum((x - mx) * (y - my) for x, y in pr) / ((dx * dy) ** 0.5) if dx > 0 and dy > 0 else 0.0
-
-def find_sr_flip(cs, pr, tf_name, swing_len=3, max_dist=3.0):
-    if not cs or len(cs) < swing_len * 4 + 3 or pr <= 0:
+def find_sr_flip(cs, pr, tf_name, swing_len=5, max_dist=3.0):
+    if not cs or len(cs) < swing_len * 3 + 5 or pr <= 0:
         return None
     cands = []
-    for i in range(swing_len, len(cs) - swing_len - 2):
+    for i in range(swing_len, len(cs) - swing_len - 3):
         hi_i = float(cs[i]["high"])
         lo_i = float(cs[i]["low"])
 
@@ -198,40 +195,44 @@ def find_sr_flip(cs, pr, tf_name, swing_len=3, max_dist=3.0):
 
         if is_swing_low and pr < lo_i:
             dist_pct = ((lo_i - pr) / pr) * 100
-            if 0.1 <= dist_pct <= max_dist:
-                break_idx = next((k for k in range(i + swing_len, len(cs) - 1) if float(cs[k]["close"]) < lo_i * 0.997), None)
-                if break_idx is not None and break_idx < len(cs) - 2:
-                    min_after = min(float(cs[k]["low"]) for k in range(break_idx, len(cs) - 1))
-                    drop_pct = ((lo_i - min_after) / lo_i) * 100
-                    already_tested = any(float(cs[k]["high"]) >= lo_i * 0.996 for k in range(break_idx + 1, len(cs) - 2))
-                    if drop_pct >= 1.5 and not already_tested:
-                        cands.append({
-                            "tf": tf_name,
-                            "dir": "SHORT",
-                            "level": lo_i,
-                            "dist_pct": round(dist_pct, 2),
-                            "desc": "Ретест пробитой поддержки (снизу вверх)"
-                        })
+            if 0.15 <= dist_pct <= max_dist:
+                break_idx = next((k for k in range(i + swing_len, len(cs) - 2) if float(cs[k]["close"]) < lo_i * 0.995), None)
+                if break_idx is not None:
+                    post_break = cs[break_idx + 1:-1]
+                    if len(post_break) >= 2:
+                        min_after = min(float(c["low"]) for c in post_break)
+                        drop_pct = ((lo_i - min_after) / lo_i) * 100
+                        never_touched = all(float(c["high"]) < lo_i * 0.992 for c in post_break)
+                        if drop_pct >= 4.0 and never_touched:
+                            cands.append({
+                                "tf": tf_name,
+                                "dir": "SHORT",
+                                "level": lo_i,
+                                "dist_pct": round(dist_pct, 2),
+                                "desc": "Первый чистый ретест пробитой поддержки (снизу)"
+                            })
 
         is_swing_high = all(hi_i >= float(cs[i - j]["high"]) for j in range(1, swing_len + 1)) and \
                         all(hi_i >= float(cs[i + j]["high"]) for j in range(1, swing_len + 1))
 
         if is_swing_high and pr > hi_i:
             dist_pct = ((pr - hi_i) / pr) * 100
-            if 0.1 <= dist_pct <= max_dist:
-                break_idx = next((k for k in range(i + swing_len, len(cs) - 1) if float(cs[k]["close"]) > hi_i * 1.003), None)
-                if break_idx is not None and break_idx < len(cs) - 2:
-                    max_after = max(float(cs[k]["high"]) for k in range(break_idx, len(cs) - 1))
-                    pump_pct = ((max_after - hi_i) / hi_i) * 100
-                    already_tested = any(float(cs[k]["low"]) <= hi_i * 1.004 for k in range(break_idx + 1, len(cs) - 2))
-                    if pump_pct >= 1.5 and not already_tested:
-                        cands.append({
-                            "tf": tf_name,
-                            "dir": "LONG",
-                            "level": hi_i,
-                            "dist_pct": round(dist_pct, 2),
-                            "desc": "Ретест пробитого сопротивления (сверху вниз)"
-                        })
+            if 0.15 <= dist_pct <= max_dist:
+                break_idx = next((k for k in range(i + swing_len, len(cs) - 2) if float(cs[k]["close"]) > hi_i * 1.005), None)
+                if break_idx is not None:
+                    post_break = cs[break_idx + 1:-1]
+                    if len(post_break) >= 2:
+                        max_after = max(float(c["high"]) for c in post_break)
+                        pump_pct = ((max_after - hi_i) / hi_i) * 100
+                        never_touched = all(float(c["low"]) > hi_i * 1.008 for c in post_break)
+                        if pump_pct >= 4.0 and never_touched:
+                            cands.append({
+                                "tf": tf_name,
+                                "dir": "LONG",
+                                "level": hi_i,
+                                "dist_pct": round(dist_pct, 2),
+                                "desc": "Первый чистый ретест пробитого сопротивления (сверху)"
+                            })
 
     if not cands:
         return None
@@ -244,7 +245,6 @@ def check_symbol(sym):
     if not csd or len(csd) < 30:
         return None
 
-    # Строго околонулевая дневная корреляция с BTC (от -0.25 до +0.25)
     r_btc = calc_btc_corr(csd)
     if r_btc is None or abs(round(r_btc, 2)) > MAX_BTC_CORR:
         return None
@@ -258,13 +258,13 @@ def check_symbol(sym):
     setups = []
 
     if csw:
-        sw = find_sr_flip(csw, pr, "1W", swing_len=2, max_dist=3.5)
+        sw = find_sr_flip(csw, pr, "1W", swing_len=3, max_dist=3.5)
         if sw:
             setups.append((3, sw))
-    sd = find_sr_flip(csd, pr, "1D", swing_len=3, max_dist=3.0)
+    sd = find_sr_flip(csd, pr, "1D", swing_len=4, max_dist=3.0)
     if sd:
         setups.append((2, sd))
-    s4 = find_sr_flip(cs4, pr, "4H", swing_len=3, max_dist=2.0)
+    s4 = find_sr_flip(cs4, pr, "4H", swing_len=5, max_dist=2.0)
     if s4:
         setups.append((1, s4))
 
@@ -342,12 +342,12 @@ def main():
 
     res = [r for r in ThreadPoolExecutor(max_workers=12).map(check_symbol, syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} пар (дневная корр. с BTC от -{MAX_BTC_CORR} до +{MAX_BTC_CORR}). Подходов к зеркальным уровням 4H/1D/1W сейчас нет.")
+        tg(f"Проверено {len(syms)} пар (дневная корр. с BTC от -{MAX_BTC_CORR} до +{MAX_BTC_CORR}). Чистых первых ретестов зеркальных уровней 4H/1D/1W сейчас нет.")
         return
 
     res.sort(key=lambda x: (x["tf_weight"], x["vol"] > 0, -x["dist_pct"]), reverse=True)
 
-    lines = [f"🎯 <b>ЗЕРКАЛЬНЫЕ УРОВНИ [4H / 1D / 1W]</b>\n<i>Автономные от BTC (1D корр. ±{MAX_BTC_CORR}) | Проверено: {len(syms)} | Найдено: {len(res)}</i>\n"]
+    lines = [f"🎯 <b>ЧИСТЫЕ ЗЕРКАЛЬНЫЕ УРОВНИ [4H / 1D / 1W]</b>\n<i>Автономные от BTC (1D корр. ±{MAX_BTC_CORR}) | Проверено: {len(syms)} | Найдено: {len(res)}</i>\n"]
     for r in res:
         d_badge = "🟢 <b>ПОДХОД К ЛОНГУ</b>" if r["dir"] == "LONG" else "🔴 <b>ПОДХОД К ШОРТУ</b>"
         fr_line = f"\n  {r['fr']}" if r["fr"] else ""
@@ -364,4 +364,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
