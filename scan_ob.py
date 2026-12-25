@@ -175,19 +175,44 @@ def senior_ctx(sym,csw,csd,obl,obh,pr,extra_notes=None):
     if abw:gl,gh=min(abw,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1W] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     if abd:gl,gh=min(abd,key=lambda x:x);ls.append(f"⚠️ Имбаланс [1D] выше: <code>{fmt(gl)}–{fmt(gh)}</code> (риск сквиза туда)")
     return "\n  ".join(ls) if ls else "✅ Старших имбалансов выше нет — зона чистая"
+
 def calc_atr(cs,n=20):
     sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
     trs=[max(float(sub[k]["high"])-float(sub[k]["low"]),abs(float(sub[k]["high"])-float(sub[k-1]["close"])),abs(float(sub[k]["low"])-float(sub[k-1]["close"]))) for k in range(1,len(sub))]
     return sum(trs)/len(trs) if trs else 0.0
+
+def scan_1h_ob(cs,pr,depth=320,max_dist=12.0):
+    if not cs or len(cs)<25 or pr<=0:return None
+    atr=calc_atr(cs)
+    if atr<=0:return None
+    cands=list()
+    for i in range(len(cs)-5,max(3,len(cs)-depth),-1):
+        op_i,cl_i,hi_i,lo_i=float(cs[i]["open"]),float(cs[i]["close"]),float(cs[i]["high"]),float(cs[i]["low"])
+        if cl_i<op_i*0.995 or hi_i<=lo_i:continue
+        has_fvg=any(i+k+2<len(cs) and float(cs[i+k+2]["high"])<float(cs[i+k]["low"]) for k in range(0,5))
+        if not has_fvg:continue
+        min_after=min(float(c["low"]) for c in cs[i+1:-1])
+        drop=hi_i-min_after
+        if drop<atr*2.5 or (drop/hi_i)*100<4.0:continue
+        obl=min(op_i,cl_i)
+        if ((hi_i-obl)/hi_i)*100>6.5:obl=lo_i+(hi_i-lo_i)*0.5
+        mi=min(range(len(cs[i+1:-1])),key=lambda k:float(cs[i+1:-1][k]["low"]))
+        after_low=cs[i+1:-1][mi+1:]
+        if after_low and max(float(c["high"]) for c in after_low)>=obl*1.002:continue
+        if float(cs[-1]["high"])>=hi_i:continue
+        dist=((obl-pr)/pr)*100
+        if -1.0<=dist<=max_dist:
+            cands.append({"st":f"⏳ <b>ПОДХОД К [1H] OB</b> <code>{fmt(obl)}–{fmt(hi_i)}</code> (до зоны <b>{max(0.0,round(dist,1))}%</b>)","pb":max(0.0,round(dist,1)),"obl":obl,"obh":hi_i,"md":"📦 <b>ЧИСТЫЙ 1H ORDER BLOCK (Первый тест)</b>","tf":"1H"})
+    if not cands:return None
+    cands.sort(key=lambda x:x["pb"])
+    return next(iter(cands))
 
 def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0:return None
-    min_drop=atr*2.2 if tf_name=="1H" else (atr*2.0 if strict else atr*0.75)
-    max_app=atr*4.5 if tf_name=="1H" else atr*3.2
-    min_bars=4 if tf_name=="1H" else (3 if strict else 2)
+    min_drop=atr*2.0 if strict else atr*0.75;max_app=atr*3.2;min_bars=3 if strict else 2
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if (pr-hl)<min_drop or pos<0.08:return None
     for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
@@ -209,7 +234,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if fk is None or len(cs[i+1:-2])<min_bars:continue
         min_l=min(float(c["low"]) for c in cs[i+1:-2])
         if (sh-min_l)<min_drop:continue
-        if strict and tf_name!="1H" and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
+        if strict and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
         if not strict and tf_name=="1D" and (len(cs)-1-i)>5 and ((sh-min_l)/sh)*100<12.0:continue
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
         if (strict and mi<1) or max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.999:continue
@@ -219,8 +244,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if len(cs[i+1:-2][mi:])>1 and any(float(c["high"])>=retest_lvl for c in cs[i+1:-2][mi+1:]):continue
         eqh=any(abs(float(c["high"])-sh)/sh<=0.02 for idx,c in enumerate(cs[max(0,i-35):-1],start=max(0,i-35)) if abs(idx-i)>=3 and float(c["high"])>=sh*0.98)
         dist=((sh-pr)/sh)*100
-        max_d=5.5 if tf_name=="1H" else 6.0
-        if not swp and ((sh-pr)>max_app or dist>max_d):continue
+        if not swp and ((sh-pr)>max_app or dist>6.0):continue
         if swp and (((hi-sh)/sh)*100>3.5 or max(0.0,dist)>1.5):continue
         lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh*1.02
         md=f"🧲 <b>ПЕРЕКРЫТИЕ FVG + OB [{tf_name}]</b>" if is_fvg else ("⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else ("📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>"))
@@ -241,10 +265,9 @@ def find_htf_fvg_fill(ks,pr,tf_name,lookback=60):
             if prev_max<c3h+gap*0.85:
                 fill_pct=((cur_hi-c3h)/gap)*100
                 rem_pct=round(((c1l-pr)/pr)*100,2)
-                if 90.0<=fill_pct<=145.0 and -3.0<=rem_pct<=5.5:
+                if 90.0<=fill_pct<=145.0 and -5.0<=rem_pct<=5.5:
                     disp_fill=min(100,int(round(fill_pct)))
                     cands.append({"tf":tf_name,"gl":c3h,"gh":c1l,"fill":disp_fill,"dist":round(abs(rem_pct),2),"st":f"🧲 <b>ПЕРЕКРЫТИЕ [{tf_name}] FVG НА {disp_fill}%</b> (верх разрыва <code>{fmt(c1l)}</code>, до верха <b>{max(0.0,rem_pct)}%</b>)","md":f"📉 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМБАЛАНСА (ШОРТ от верха FVG)</b>"})
-
         op_j,cl_j=float(ks[j]["open"]),float(ks[j]["close"])
         body=op_j-cl_j
         min_body_pct=5.0 if tf_name=="1D" else 8.0
@@ -253,13 +276,12 @@ def find_htf_fvg_fill(ks,pr,tf_name,lookback=60):
             if prev_max<cl_j+body*0.80:
                 fill_pct=((cur_hi-cl_j)/body)*100
                 rem_pct=round(((op_j-pr)/pr)*100,2)
-                if 90.0<=fill_pct<=115.0 and -2.5<=rem_pct<=5.5:
+                if 90.0<=fill_pct<=145.0 and -5.0<=rem_pct<=5.5:
                     disp_fill=min(100,int(round(fill_pct)))
                     cands.append({"tf":tf_name,"gl":cl_j,"gh":op_j,"fill":disp_fill,"dist":round(abs(rem_pct),2),"st":f"🧲 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМПУЛЬСА НА {disp_fill}%</b> (верх свечи <code>{fmt(op_j)}</code>, до верха <b>{max(0.0,rem_pct)}%</b>)","md":f"📉 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМПУЛЬСНОГО СЛИВА (ШОРТ от верха)</b>"})
-
     if not cands:return None
     cands.sort(key=lambda x:x["dist"])
-    return cands[0]
+    return next(iter(cands))
 
 def find_htf_high_approach(ks,pr,tf_name,lookback=60,max_dist=5.0):
     if not ks or len(ks)<6 or pr<=0:return None
@@ -275,8 +297,7 @@ def find_htf_high_approach(ks,pr,tf_name,lookback=60,max_dist=5.0):
                 cands.append({"tf":tf_name,"lvl":sh,"dist":round(dist,2),"st":f"⏳ <b>ПОДХОД К [{tf_name}] ХАЮ</b> <code>{fmt(sh)}</code> (до снятия ликвидности <b>{round(dist,2)}%</b>)","md":f"🎯 <b>НЕСНЯТЫЙ [{tf_name}] ХАЙ (Подход снизу перед снятием)</b>"})
     if not cands:return None
     cands.sort(key=lambda x:x["dist"])
-    return cands[0]
-
+    return next(iter(cands))
 def find_first_sr_flip(cs,pr,tf_name,swing_len=4,max_dist=4.5):
     if not cs or len(cs)<swing_len*3+5 or pr<=0:return None
     cands=list()
@@ -300,7 +321,8 @@ def find_first_sr_flip(cs,pr,tf_name,swing_len=4,max_dist=4.5):
                         cands.append({"tf":tf_name,"dir":"LONG","lvl":hi_i,"dist":round(dist,2),"st":f"⏳ <b>ПЕРВЫЙ ПОДХОД</b> к зеркалке <code>{fmt(hi_i)}</code> (до уровня <b>{round(dist,1)}%</b>)","md":f"🪞 <b>ЗЕРКАЛЬНЫЙ УРОВЕНЬ [{tf_name}] (ЛОНГ от пробитого сопротивления)</b>"})
     if not cands:return None
     cands.sort(key=lambda x:x["dist"])
-    return cands[0]
+    return next(iter(cands))
+
 def check_ob(sym):
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
     if not rd or len(rd)<15:return None
@@ -347,9 +369,8 @@ def check_ob(sym):
         sc_txt="✅ Цена подходит снизу к неснятому старшему хаю (ликвидность ещё не снята)"
         return {"s":disp_name(sym),"tf":app["tf"],"st":app["st"],"pb":app["dist"],"obl":fmt(lvl),"obh":fmt(lvl),"tgt":"Ждём закол / реакцию вниз","dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":sc_txt,"bt":bt,"md":app["md"]}
 
-    # 3. Строгие Bearish OB + структурный хай на 1H / 4H / 1D / 1W (для 1H не блокируемся старшими хаями выше)
-    hi_1h=max(float(s1[-1]["high"]),float(s1[-2]["high"])) if len(s1)>=2 else hi
-    ob1=scan_tf(s1,pr,hi_1h,300,6,True,"1H") if len(s1)>=30 else None
+    # 3. Строгие Bearish OB + структурный хай на 1H / 4H / 1D / 1W
+    ob1=scan_1h_ob(s1,pr,320,12.0)
     ob4=scan_tf(cs,pr,hi,320,7,True,"4H")
     obd=scan_tf(csd,pr,max(float(csd[-1]["high"]),float(csd[-2]["high"])),160,3,False,"1D") if csd else None
     obw=scan_tf(csw,pr,float(csw[-1]["high"]),70,2,False,"1W") if csw else None
@@ -369,8 +390,8 @@ def check_ob(sym):
             for t_name,t_cs,lb in (("1H",s1,45),("4H",cs,150),("1D",csd,180),("1W",csw,80)):
                 fb=fvg_b(t_cs,pr,lb)
                 if fb:ftf=t_name;break
-            if fb:
-                tgt=f"FVG цель [{ftf}]: <code>{fb[0]}–{fb[1]}</code>"
+            if fb or base["tf"]=="1H":
+                tgt=f"FVG цель [{ftf}]: <code>{fb[0]}–{fb[1]}</code>" if fb else "Цель: ближайший пул ликвидности снизу"
                 dp,tot=depth_info(sym,obl,obh,pr,cs,s1,"SHORT")
                 return {"s":disp_name(sym),"tf":obtf,"st":base["st"],"pb":base["pb"],"obl":fmt(obl),"obh":fmt(obh),"tgt":tgt,"dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":senior_ctx(sym,csw,csd,obl,obh,pr,extra),"bt":bt,"md":base["md"]}
 
