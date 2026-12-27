@@ -46,7 +46,6 @@ def pa(rows,m=1.0):
         else:it=iter(x);p,q=float(next(it)),float(next(it))
         if p>0 and q>0:out.append((p,p*q*m))
     return out
-
 def book_ex(ex,sym,cl,side="asks"):
     bk="a" if side=="asks" else "b"
     if ex=="Binance":d=cfm(BN,f"/fapi/v1/depth?symbol={cl}&limit=500");return pa(d.get(side) if isinstance(d,dict) else None)
@@ -58,6 +57,7 @@ def book_ex(ex,sym,cl,side="asks"):
         m=float(c.get("quanto_multiplier",1)) if isinstance(c,dict) and c.get("quanto_multiplier") else 1.0
         d=cf(f"{GT}/api/v4/futures/usdt/order_book?contract={gs}&limit=100");return pa(d.get(side) if isinstance(d,dict) else None,m)
     d=gbx("/openApi/swap/v2/quote/depth",{"symbol":sym,"limit":100});return pa(d.get(side) if isinstance(d,dict) else None)
+
 def fund_tag(sym,direction="SHORT"):
     cl,rt=sym.replace("-",""),list()
     bd,by,bx=cfm(BN,f"/fapi/v1/premiumIndex?symbol={cl}"),cfm(BY,f"/v5/market/tickers?category=linear&symbol={cl}"),gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
@@ -93,7 +93,6 @@ def vol_1h(s1,cs4,direction="SHORT"):
     if rt>=1.8 or mb>=2.0:return um,f"🚨 <b>1H объём x{rt} — ВЫСОКИЙ РИСК ПРОБОЯ!</b>"
     if rt>=1.25:return um,f"⚡ 1H объём x{rt} — напор повышен"
     return um,f"🛡 1H объём x{rt} — напор слабый (пробой маловероятен)"
-
 def wall_sz(m):return "ОГРОМНАЯ" if m>=10 else ("КРУПНАЯ" if m>=3 else ("СРЕДНЯЯ" if m>=1 else "МЕЛКАЯ"))
 
 def depth_info(sym,ol,oh,pr,cs4,s1,direction="SHORT"):
@@ -126,6 +125,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1,direction="SHORT"):
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас {slbl}: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас {slbl}: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
+
 def fvg_b(cs,pr,lookback=150):
     if not cs or len(cs)<5:return None
     cl=cs[:-1]
@@ -155,7 +155,6 @@ def unmit_highs(ks,obh,max_pct=0.08):
             if h>=max(float(ks[idx-1]["high"]),float(ks[idx+1]["high"])):
                 if not any(float(c["high"])>=h*0.999 for c in ks[idx+1:-1]):out.append(h)
     return out
-
 def senior_ctx(sym,csw,csd,obl,obh,pr,extra_notes=None):
     gw,gd=b_fvgs(csw,pr) if csw else list(),b_fvgs(csd,pr) if csd else list()
     abw=[(gl,gh) for gl,gh in gw if gh>obh*1.012];abd=[(gl,gh) for gl,gh in gd if gh>obh*1.012]
@@ -193,8 +192,6 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
         op_i,cl_i,hi_i,lo_i=float(cs[i]["open"]),float(cs[i]["close"]),float(cs[i]["high"]),float(cs[i]["low"])
         if hi_i<=lo_i or i+3>=len(cs):continue
-        if cl_i<=op_i:continue
-        if hi_i<max(float(cs[i-1]["high"]),float(cs[i-2]["high"])) or hi_i<float(cs[i+1]["high"]):continue
         sh=hi_i;swp=hi>sh
         if any(float(c["high"])>=sh*0.999 for c in cs[i+1:-2]):continue
         fk=next((k for k in (i,i+1) if k+2<len(cs)-1 and float(cs[k+2]["high"])<float(cs[k]["low"])),None)
@@ -205,7 +202,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if (sh-min_l)<min_drop:continue
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
         if (strict and mi<1) or max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.999:continue
-        obl_v=op_i
+        obl_v=min(op_i,cl_i)
         if ((sh-obl_v)/sh)>0.065:obl_v=lo_i+(sh-lo_i)*0.5
         if len(cs[i+1:-2][mi:])>1 and any(float(c["high"])>=obl_v for c in cs[i+1:-2][mi+1:]):continue
         dist=((sh-pr)/sh)*100
@@ -216,6 +213,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         md=f"📦 <b>ЧИСТЫЙ BEARISH OB + FVG [{tf_name}] (Нетронутый)</b>"
         return {"st":st,"pb":round(max(0.0,dist),1),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name}
     return None
+
 def find_htf_fvg_fill(ks,pr,tf_name,lookback=60):
     if not ks or len(ks)<5 or pr<=0:return None
     cands=list()
@@ -232,7 +230,6 @@ def find_htf_fvg_fill(ks,pr,tf_name,lookback=60):
                 if 90.0<=fill_pct<=145.0 and -3.0<=rem_pct<=5.5:
                     disp_fill=min(100,int(round(fill_pct)))
                     cands.append({"tf":tf_name,"gl":c3h,"gh":c1l,"fill":disp_fill,"dist":round(abs(rem_pct),2),"st":f"🧲 <b>ПЕРЕКРЫТИЕ [{tf_name}] FVG НА {disp_fill}%</b> (верх разрыва <code>{fmt(c1l)}</code>, до верха <b>{max(0.0,rem_pct)}%</b>)","md":f"📉 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМБАЛАНСА (ШОРТ от верха FVG)</b>"})
-
         op_j,cl_j=float(ks[j]["open"]),float(ks[j]["close"])
         body=op_j-cl_j
         min_body_pct=5.0 if tf_name=="1D" else 8.0
@@ -244,11 +241,9 @@ def find_htf_fvg_fill(ks,pr,tf_name,lookback=60):
                 if 90.0<=fill_pct<=115.0 and -2.5<=rem_pct<=5.5:
                     disp_fill=min(100,int(round(fill_pct)))
                     cands.append({"tf":tf_name,"gl":cl_j,"gh":op_j,"fill":disp_fill,"dist":round(abs(rem_pct),2),"st":f"🧲 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМПУЛЬСА НА {disp_fill}%</b> (верх свечи <code>{fmt(op_j)}</code>, до верха <b>{max(0.0,rem_pct)}%</b>)","md":f"📉 <b>ПЕРЕКРЫТИЕ [{tf_name}] ИМПУЛЬСНОГО СЛИВА (ШОРТ от верха)</b>"})
-
     if not cands:return None
     cands.sort(key=lambda x:x["dist"])
     return cands[0]
-
 def find_htf_high_approach(ks,pr,tf_name,lookback=60,max_dist=5.0):
     if not ks or len(ks)<6 or pr<=0:return None
     cur_hi=float(ks[-1]["high"])
@@ -323,21 +318,19 @@ def check_ob(sym):
     if cands:
         base=ob4 if ob4 else (obd if obd else (obw if obw else ob1))
         obh,obl=base["obh"],base["obl"]
-        blocked_above=(base["tf"]!="1H") and (bool(unmit_highs(csd,obh,0.03)) or bool(unmit_highs(csw,obh,0.03)))
-        if not blocked_above:
-            synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
-            obtf="+".join(synced) if synced else base["tf"]
-            extra=list()
-            if len(synced)>1:extra.append(f"🔥 <b>СИНХРОН ТФ [{obtf}]</b> — зона подтверждена на нескольких таймфреймах!")
-            for x in cands:
-                if x["obh"]>obh*1.015:extra.append(f"⚠️ Свежий блок [{x['tf']}] выше: <code>{fmt(x['obl'])}–{fmt(x['obh'])}</code>")
-            ftf,fb=None,None
-            for t_name,t_cs,lb in (("1H",s1,45),("4H",cs,150),("1D",csd,180),("1W",csw,80)):
-                fb=fvg_b(t_cs,pr,lb)
-                if fb:ftf=t_name;break
-            tgt=f"FVG цель [{ftf}]: <code>{fb[0]}–{fb[1]}</code>" if fb else "Цель: ближайший пул ликвидности снизу"
-            dp,tot=depth_info(sym,obl,obh,pr,cs,s1,"SHORT")
-            return {"prio":1,"s":disp_name(sym),"tf":obtf,"st":base["st"],"pb":base["pb"],"obl":fmt(obl),"obh":fmt(obh),"tgt":tgt,"dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":senior_ctx(sym,csw,csd,obl,obh,pr,extra),"bt":bt,"md":base["md"]}
+        synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
+        obtf="+".join(synced) if synced else base["tf"]
+        extra=list()
+        if len(synced)>1:extra.append(f"🔥 <b>СИНХРОН ТФ [{obtf}]</b> — зона подтверждена на нескольких таймфреймах!")
+        for x in cands:
+            if x["obh"]>obh*1.015:extra.append(f"⚠️ Свежий блок [{x['tf']}] выше: <code>{fmt(x['obl'])}–{fmt(x['obh'])}</code>")
+        ftf,fb=None,None
+        for t_name,t_cs,lb in (("1H",s1,45),("4H",cs,150),("1D",csd,180),("1W",csw,80)):
+            fb=fvg_b(t_cs,pr,lb)
+            if fb:ftf=t_name;break
+        tgt=f"FVG цель [{ftf}]: <code>{fb[0]}–{fb[1]}</code>" if fb else "Цель: ближайший пул ликвидности снизу"
+        dp,tot=depth_info(sym,obl,obh,pr,cs,s1,"SHORT")
+        return {"prio":1,"s":disp_name(sym),"tf":obtf,"st":base["st"],"pb":base["pb"],"obl":fmt(obl),"obh":fmt(obh),"tgt":tgt,"dp":dp,"vol":tot,"fr":fund_tag(sym,"SHORT"),"pr":fmt(pr),"sc":senior_ctx(sym,csw,csd,obl,obh,pr,extra),"bt":bt,"md":base["md"]}
 
     # 2. Перекрытие недельного (1W) или дневного (1D) имбаланса/импульса от 90%
     fvg_w=find_htf_fvg_fill(csw,pr,"1W",40) if csw else None
@@ -394,6 +387,9 @@ def main():
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
     if not res:tg(f"Проверено {len(syms)} крипто-пар [1H+4H+1D+1W] (глобальная корр. BTC 1D/1W ±{MAX_BTC_CORR}, объём ≥300K). Подходящих сетапов сейчас нет.");return
     res.sort(key=lambda x:(x["prio"],-x["vol"]))
-    tg("\n".join([f"🎯 <b>[КРИПТА] OB [1H-1W] / FVG 90%+ / Хаи 1D-1W / Зеркалки</b> (автономны от BTC ±{MAX_BTC_CORR}, проверено {len(syms)} пар):\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  Зона: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    sep = "-" * 20
+    hdr = f"🎯 <b>[КРИПТА] OB [1H-1W] / FVG 90%+ / Хаи 1D-1W / Зеркалки</b> (автономны от BTC ±{MAX_BTC_CORR}, проверено {len(syms)} пар):\n"
+    rows = [f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  Зона: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n{sep}" for r in res]
+    tg("\n".join([hdr] + rows))
 
 if __name__=="__main__":main()
