@@ -77,7 +77,6 @@ def corr_on(btc_map, cs, n):
     return sum((x - mx) * (y - my) for x, y in pairs) / ((dx * dy) ** 0.5)
 
 def btc_impulse_stability(btc_map, btc_cs, cs):
-    """Доля импульсов BTC (|ход| > IMPULSE_PCT), на которых монета НЕ пошла за BTC."""
     total, ignore = 0, 0
     coin_map = {int(c["time"]): ret(c) for c in cs}
     for bc in btc_cs:
@@ -87,7 +86,6 @@ def btc_impulse_stability(btc_map, btc_cs, cs):
         if abs(bm) < IMPULSE_PCT: continue
         cm = coin_map[t]
         total += 1
-        # пошла ли за BTC: тот же знак и амплитуда > IMPULSE_FOLLOW * |bm|
         follow = (bm > 0 and cm > IMPULSE_FOLLOW * bm) or (bm < 0 and cm < IMPULSE_FOLLOW * bm)
         if not follow:
             ignore += 1
@@ -123,6 +121,35 @@ def trend_1d(csd):
     last = closes[-1]
     return "UP" if last > ema * 1.005 else ("DOWN" if last < ema * 0.995 else "NEUTRAL")
 
+def find_fvg_near(cs, idx, direction, lookback=15):
+    """
+    Ищет FVG рядом с OB (в пределах lookback свечей после/до idx).
+    Для SHORT (цель ниже): ищем bearish FVG (c1 low > c3 high), который лежит ниже цены входа.
+    Для LONG (цель выше): ищем bullish FVG (c3 low > c1 high), который лежит выше цены входа.
+    Возвращает (near, mid, far) — ближний край, середина, дальний край.
+    """
+    cl = cs[:-1]
+    lo_i = max(2, idx - lookback)
+    hi_i = min(len(cl) - 2, idx + lookback)
+    best = None
+    for j in range(lo_i, hi_i):
+        if j + 2 >= len(cl): continue
+        if direction == "SHORT":
+            c1l, c3h = float(cl[j]["low"]), float(cl[j]["high"])
+            if c1l > c3h:  # bearish FVG
+                near, far = c3h, c1l
+                mid = (near + far) / 2
+                best = (near, mid, far)
+                break
+        else:
+            c1h, c3l = float(cl[j]["high"]), float(cl[j]["low"])
+            if c3l > c1h:  # bullish FVG
+                near, far = c1h, c3l
+                mid = (near + far) / 2
+                best = (near, mid, far)
+                break
+    return best
+
 def find_obs(cs, tf, pr, hi, lo):
     if not cs or len(cs) < 30 or pr <= 0: return []
     a = atr(cs)
@@ -133,56 +160,42 @@ def find_obs(cs, tf, pr, hi, lo):
         if i + 2 >= len(cl): continue
         lb = cl[max(0, i - 12):i - 2]
         if len(lb) < 3: continue
+        # SHORT
         sh = max(float(cl[i]["high"]), float(cl[i-1]["high"]), float(cl[i-2]["high"]))
         prev_h = max(float(c["high"]) for c in lb)
         if sh > prev_h:
             eq = sum(1 for c in cl[max(0, i-40):i-2] if abs(float(c["high"]) - prev_h) / prev_h <= 0.003)
             swp_pct = (hi - sh) / sh * 100 if hi > sh else 0.0
-            fvg = any(float(cl[k+2]["high"]) < float(cl[k]["low"]) for k in range(i, min(i+7, len(cl)-2)))
-            ret_speed = None
-            for k in range(i+1, min(i+15, len(cl))):
-                if float(cl[k]["close"]) < sh:
-                    ret_speed = k - i; break
-            vols = [float(c.get("volume", 0)) for c in cl[max(0, i-20):i]]
-            avg_v = sum(vols) / len(vols) if vols else 0.0
-            v_i = float(cl[i].get("volume", 0))
-            vol_ratio = v_i / avg_v if avg_v > 0 else 0.0
+            fvg = find_fvg_near(cs, i, "SHORT")
+            if not fvg: continue  # цель только по FVG — без FVG не берём
+            near, mid, far = fvg
             obl = min(float(cl[i]["open"]), float(cl[i]["close"]))
             obh = max(float(cl[i]["open"]), float(cl[i]["close"]))
-            target = min(float(c["low"]) for c in cl[max(0, i-30):i]) if i > 30 else min(float(c["low"]) for c in cl)
             entry, stop = obl, sh * 1.004
-            if stop > entry and target < entry:
-                out.append({"tf": tf, "dir": "SHORT", "zl": obl, "zh": obh,
-                            "entry": entry, "stop": stop, "target": target,
-                            "swp": True, "swp_pct": swp_pct, "fvg": fvg, "eq": eq,
-                            "ret_speed": ret_speed, "vol_ratio": vol_ratio, "idx": i})
+            if stop > entry and far < entry:
+                out.append({"tf": tf, "dir": "SHORT", "entry": entry, "stop": stop,
+                            "tp50": mid, "tp100": far, "near": near,
+                            "swp_pct": swp_pct, "fvg": True, "eq": eq, "idx": i})
+        # LONG
         sl = min(float(cl[i]["low"]), float(cl[i-1]["low"]), float(cl[i-2]["low"]))
         prev_l = min(float(c["low"]) for c in lb)
         if sl < prev_l:
             eq = sum(1 for c in cl[max(0, i-40):i-2] if abs(float(c["low"]) - prev_l) / prev_l <= 0.003)
             swp_pct = (sl - lo) / sl * 100 if lo < sl else 0.0
-            fvg = any(float(cl[k+2]["low"]) > float(cl[k]["high"]) for k in range(i, min(i+7, len(cl)-2)))
-            ret_speed = None
-            for k in range(i+1, min(i+15, len(cl))):
-                if float(cl[k]["close"]) > sl:
-                    ret_speed = k - i; break
-            vols = [float(c.get("volume", 0)) for c in cl[max(0, i-20):i]]
-            avg_v = sum(vols) / len(vols) if vols else 0.0
-            v_i = float(cl[i].get("volume", 0))
-            vol_ratio = v_i / avg_v if avg_v > 0 else 0.0
+            fvg = find_fvg_near(cs, i, "LONG")
+            if not fvg: continue
+            near, mid, far = fvg
             obl = min(float(cl[i]["open"]), float(cl[i]["close"]))
             obh = max(float(cl[i]["open"]), float(cl[i]["close"]))
-            target = max(float(c["high"]) for c in cl[max(0, i-30):i]) if i > 30 else max(float(c["high"]) for c in cl)
             entry, stop = obh, sl * 0.996
-            if stop < entry and target > entry:
-                out.append({"tf": tf, "dir": "LONG", "zl": obl, "zh": obh,
-                            "entry": entry, "stop": stop, "target": target,
-                            "swp": True, "swp_pct": swp_pct, "fvg": fvg, "eq": eq,
-                            "ret_speed": ret_speed, "vol_ratio": vol_ratio, "idx": i})
+            if stop < entry and far > entry:
+                out.append({"tf": tf, "dir": "LONG", "entry": entry, "stop": stop,
+                            "tp50": mid, "tp100": far, "near": near,
+                            "swp_pct": swp_pct, "fvg": True, "eq": eq, "idx": i})
     return out
 
-def eval_trade(s1, ob):
-    entry, stop, target = ob["entry"], ob["stop"], ob["target"]
+def eval_trade(s1, ob, target_key):
+    entry, stop, target = ob["entry"], ob["stop"], ob[target_key]
     if entry == stop: return "open", 0.0
     risk = abs(entry - stop)
     t0 = ob.get("t_entry")
@@ -224,7 +237,7 @@ def main():
     syms.sort(key=lambda s: vm.get(s, 0), reverse=True)
     syms = syms[:MAX_SYMS]
 
-    rows, auto_list = [], []
+    rows50, rows100, auto_list = [], [], []
     for sym in syms:
         cs4 = get_history(sym, "4h")
         if len(cs4) < 80: continue
@@ -246,13 +259,34 @@ def main():
                 btc_before = [c for c in btc if int(c["time"]) <= t_entry][-2:]
                 btc_move = ret(btc_before[-1]) if len(btc_before) >= 2 else 0.0
                 ctx = "UP" if btc_move > 0.3 else ("DOWN" if btc_move < -0.3 else "FLAT")
-                res, r = eval_trade(s1, ob)
-                rows.append({"sym": sym, "tf": tf, "dir": ob["dir"], "fvg": ob["fvg"],
-                             "eq": ob["eq"], "ret": ob["ret_speed"], "vol": ob["vol_ratio"],
-                             "btc": ctx, "t1d": t1d, "res": res, "r": r})
+                r50, rr50 = eval_trade(s1, ob, "tp50")
+                r100, rr100 = eval_trade(s1, ob, "tp100")
+                base = {"sym": sym, "tf": tf, "dir": ob["dir"], "eq": ob["eq"],
+                        "swp": ob["swp_pct"], "btc": ctx, "t1d": t1d}
+                rows50.append({**base, "res": r50, "r": rr50})
+                rows100.append({**base, "res": r100, "r": rr100})
         time.sleep(0.1)
 
-    lines = ["Диагностика OB (3 мес, >=400K, автономные от BTC + устойчивость к импульсам)",
+    def build(rows, title):
+        days = MONTHS * 30
+        closed = [r for r in rows if r["res"] in ("target", "stop")]
+        out = [f"--- {title} ---",
+               f"Всего OB: {len(rows)} | Закрытых: {len(closed)} | В день: {len(rows)/days:.2f}"]
+        def agg(key_fn, label):
+            g = defaultdict(list)
+            for r in closed:
+                g[key_fn(r)].append(r["r"])
+            o = [f"{label}"]
+            for k, v in sorted(g.items(), key=lambda x: -sum(x[1])/len(x[1])):
+                wins = sum(1 for x in v if x > 0)
+                o.append(f"  {k}: n={len(v)} win={wins/len(v)*100:.0f}% avgR={sum(v)/len(v):+.2f}")
+            return "\n".join(o)
+        out.append(agg(lambda r: r["tf"], "По ТФ"))
+        out.append(agg(lambda r: (r["tf"], "eq>=2" if r["eq"] >= 2 else "eq<2"), "По равным хаям"))
+        out.append(agg(lambda r: (r["tf"], r["btc"]), "По BTC-контексту"))
+        return "\n".join(out)
+
+    lines = ["Диагностика OB + цель по FVG (3 мес, >=400K, автономные)",
              f"Проверено пар: {len(syms)} | Автономных: {len(auto_list)}"]
     if auto_list:
         parts = []
@@ -260,29 +294,12 @@ def main():
             st = f"{a['stab_ig']}/{a['stab_tot']}={int(a['stab']*100)}%" if a["stab"] is not None else "n/a"
             parts.append(f"{s.replace('-USDT','')}(r7={a['r7']:.2f},r30={a['r30']:.2f},уст={st})")
         lines.append("Автономные: " + ", ".join(parts) + ("..." if len(auto_list) > 50 else ""))
-    if not rows:
+    if not rows50:
         lines.append("Сигналов нет.")
         tg("\n".join(lines)); return
 
-    days = MONTHS * 30
-    closed = [r for r in rows if r["res"] in ("target", "stop")]
-    lines.append(f"Всего OB: {len(rows)} | Закрытых: {len(closed)} | В день: {len(rows)/days:.2f}")
-
-    def agg(key_fn, label):
-        g = defaultdict(list)
-        for r in closed:
-            g[key_fn(r)].append(r["r"])
-        out = [f"{label}"]
-        for k, v in sorted(g.items(), key=lambda x: -sum(x[1])/len(x[1])):
-            wins = sum(1 for x in v if x > 0)
-            out.append(f"  {k}: n={len(v)} win={wins/len(v)*100:.0f}% avgR={sum(v)/len(v):+.2f}")
-        return "\n".join(out)
-
-    lines.append(agg(lambda r: r["tf"], "По ТФ"))
-    lines.append(agg(lambda r: (r["tf"], "FVG" if r["fvg"] else "noFVG"), "По FVG"))
-    lines.append(agg(lambda r: (r["tf"], "eq>=2" if r["eq"] >= 2 else "eq<2"), "По равным хаям"))
-    lines.append(agg(lambda r: (r["tf"], "vol>=1.5" if r["vol"] >= 1.5 else "vol<1.5"), "По объёму"))
-    lines.append(agg(lambda r: (r["tf"], r["btc"]), "По BTC-контексту"))
+    lines.append(build(rows50, "TP50 (середина FVG)"))
+    lines.append(build(rows100, "TP100 (полное перекрытие FVG)"))
     tg("\n".join(lines))
 
 if __name__ == "__main__":
