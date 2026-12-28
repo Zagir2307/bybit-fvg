@@ -185,22 +185,15 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0:return None
-    min_drop=atr*2.0 if tf_name=="1H" else (atr*1.8 if strict else atr*0.75)
-    max_app=atr*4.5 if tf_name=="1H" else atr*3.5
-    min_bars=3 if strict else 2
+    min_drop=atr*1.8 if tf_name=="1H" else (atr*1.5 if strict else atr*0.75)
+    min_bars=2
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
-    if (pr-hl)<min_drop or pos<0.08:return None
+    if (pr-hl)<min_drop or pos<0.06:return None
     for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
         op_i,cl_i,hi_i,lo_i=float(cs[i]["open"]),float(cs[i]["close"]),float(cs[i]["high"]),float(cs[i]["low"])
         if hi_i<=lo_i or i+3>=len(cs):continue
-        # Классический Bearish OB: бычья свеча + снятие локального максимума
-        if cl_i<=op_i or hi_i<max(float(c["high"]) for c in cs[i-3:i]):continue
         sh=hi_i;swp=hi>sh
-        obl_v=op_i
-        if ((sh-obl_v)/sh)>0.065:obl_v=lo_i+(sh-lo_i)*0.5
-        # Полная нетронутость блока на всём участке после формирования FVG
         if any(float(c["high"])>=sh*0.999 for c in cs[i+1:-2]):continue
-        if any(float(c["high"])>=obl_v for c in cs[i+2:-2]):continue
         fk=next((k for k in (i,i+1) if k+2<len(cs)-1 and float(cs[k+2]["high"])<float(cs[k]["low"])),None)
         if fk is None or len(cs[i+1:-2])<min_bars:continue
         fvg_top=float(cs[fk]["low"])
@@ -208,10 +201,13 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         min_l=min(float(c["low"]) for c in cs[i+1:-2])
         if (sh-min_l)<min_drop:continue
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
-        if (strict and mi<1):continue
+        if max(float(c["high"]) for c in cs[i+1:-2][mi:])>=sh*0.999:continue
+        obl_v=min(op_i,cl_i)
+        if ((sh-obl_v)/sh)>0.065:obl_v=lo_i+(sh-lo_i)*0.5
+        if len(cs[i+1:-2][mi:])>1 and any(float(c["high"])>=obl_v for c in cs[i+1:-2][mi+1:]):continue
         dist=((sh-pr)/sh)*100
-        max_d=5.5 if tf_name=="1H" else 6.0
-        if not swp and ((sh-pr)>max_app or dist>max_d):continue
+        max_d=5.5 if tf_name=="1H" else 7.0
+        if not swp and dist>max_d:continue
         if swp and (((hi-sh)/sh)*100>3.5 or max(0.0,dist)>1.5):continue
         st=f"🔥 <b>СВЕЖИЙ СВИП [OB {tf_name}]</b> <code>{fmt(obl_v)}–{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ПОДХОД К [{tf_name}] OB</b> <code>{fmt(obl_v)}–{fmt(sh)}</code> (до зоны <b>{round(max(0.0,((obl_v-pr)/pr)*100),1)}%</b>)"
         md=f"📦 <b>ЧИСТЫЙ BEARISH OB + FVG [{tf_name}] (Нетронутый)</b>"
@@ -283,15 +279,15 @@ def check_ob(sym):
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":350})
     s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=25 else list()
 
-    # 1. Приоритет №1: Чистые Bearish OB + FVG (1W -> 1D -> 4H -> 1H)
+    # 1. Приоритет №1: Чистые Bearish OB + FVG (4H -> 1D -> 1W -> 1H)
     hi_1h=max(float(s1[-1]["high"]),float(s1[-2]["high"])) if len(s1)>=2 else hi
-    obw=scan_tf(csw,pr,float(csw[-1]["high"]),70,2,False,"1W") if csw else None
+    ob4=scan_tf(cs,pr,hi,320,3,True,"4H")
     obd=scan_tf(csd,pr,max(float(csd[-1]["high"]),float(csd[-2]["high"])),160,3,False,"1D") if csd else None
-    ob4=scan_tf(cs,pr,hi,320,5,True,"4H")
-    ob1=scan_tf(s1,pr,hi_1h,300,5,True,"1H") if len(s1)>=30 else None
-    cands=[x for x in (obw,obd,ob4,ob1) if x]
+    obw=scan_tf(csw,pr,float(csw[-1]["high"]),70,2,False,"1W") if csw else None
+    ob1=scan_tf(s1,pr,hi_1h,300,3,True,"1H") if len(s1)>=30 else None
+    cands=[x for x in (ob4,obd,obw,ob1) if x]
     if cands:
-        base=obw if obw else (obd if obd else (ob4 if ob4 else ob1))
+        base=ob4 if ob4 else (obd if obd else (obw if obw else ob1))
         obh,obl=base["obh"],base["obl"]
         synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
         obtf="+".join(synced) if synced else base["tf"]
