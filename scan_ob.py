@@ -175,13 +175,12 @@ def calc_atr(cs,n=20):
     return sum(trs)/len(trs) if trs else 0.0
 
 def is_rising_to_ob(s1,cs4,pr):
-    # Жёсткая проверка: цена реально идёт вверх (выше 4ч и 8ч назад) и не свалилась с суточного пика
     if len(s1)>=12:
         c4=float(s1[-5]["close"]);c8=float(s1[-9]["close"])
         hi24=max(float(c["high"]) for c in s1[-24:])
         if hi24<=0 or c4<=0 or c8<=0:return False
         drop_from_24h=((hi24-pr)/hi24)*100
-        return pr>c4 and pr>c8 and drop_from_24h<=2.2
+        return (pr>c4 or pr>c8) and drop_from_24h<=3.5
     if len(cs4)>=4:
         return pr>float(cs4[-3]["close"])
     return False
@@ -190,7 +189,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0:return None
-    min_drop=atr*1.8 if tf_name=="1H" else (atr*1.5 if strict else atr*0.75)
+    min_drop=atr*1.8 if tf_name=="1H" else (atr*1.5 if strict else atr*0.85)
     hl,hh=min(float(c["low"]) for c in cs),max(float(c["high"]) for c in cs);pos=(pr-hl)/(hh-hl) if hh>hl else 0
     if (pr-hl)<min_drop or pos<0.06:return None
     for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
@@ -198,10 +197,12 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if hi_i<=lo_i or i+3>=len(cs):continue
         sh=hi_i;swp=hi>sh
         if any(float(c["high"])>=sh*0.999 for c in cs[i+1:-2]):continue
+        if len(cs[i+1:-2])<2:continue
         fk=next((k for k in (i,i+1) if k+2<len(cs)-1 and float(cs[k+2]["high"])<float(cs[k]["low"])),None)
-        if fk is None or len(cs[i+1:-2])<2:continue
-        fvg_top=float(cs[fk]["low"])
-        if any(float(c["high"])>=fvg_top for c in cs[fk+3:-1]):continue
+        if tf_name=="1H" and fk is None:continue
+        if fk is not None:
+            fvg_top=float(cs[fk]["low"])
+            if any(float(c["high"])>=fvg_top for c in cs[fk+3:-1]):continue
         min_l=min(float(c["low"]) for c in cs[i+1:-2])
         if (sh-min_l)<min_drop:continue
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
@@ -211,12 +212,13 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         touches=sum(1 for c in cs[i+1:-2][mi+1:] if float(c["high"])>=obl_v)
         if touches>1:continue
         dist=((sh-pr)/sh)*100
-        max_d=5.5 if tf_name=="1H" else 7.0
+        max_d=5.5 if tf_name=="1H" else 7.5
         if not swp and dist>max_d:continue
         if swp and (((hi-sh)/sh)*100>3.5 or max(0.0,dist)>1.5):continue
         tag_rt=" (РЕТЕСТ)" if touches==1 and not swp else ""
+        tag_fvg=" + FVG" if fk is not None else ""
         st=f"🔥 <b>СВЕЖИЙ СВИП [OB {tf_name}]</b> <code>{fmt(obl_v)}–{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ПОДХОД ВВЕРХ К [{tf_name}] OB{tag_rt}</b> <code>{fmt(obl_v)}–{fmt(sh)}</code> (до зоны <b>{round(max(0.0,((obl_v-pr)/pr)*100),1)}%</b>)"
-        md=f"📦 <b>ЧИСТЫЙ BEARISH OB + FVG [{tf_name}] (Коррекция вверх к зоне)</b>"
+        md=f"📦 <b>ЧИСТЫЙ BEARISH OB{tag_fvg} [{tf_name}]</b>"
         return {"st":st,"pb":round(max(0.0,dist),1),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name}
     return None
 
@@ -237,7 +239,6 @@ def check_ob(sym):
     r1=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":350})
     s1=sorted(r1,key=lambda x:int(x["time"])) if r1 and len(r1)>=25 else list()
 
-    # Только монеты, которые реально растут вверх к OB (цена выше 4ч и 8ч назад, без падения с пика)
     if not is_rising_to_ob(s1,cs,pr):return None
 
     w_txt=f" | 1W: <b>{round(r_1w,2)}</b>" if r_1w is not None else " (новая монета)"
@@ -290,7 +291,7 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} крипто-пар [1H+4H+1D+1W] (автономны от BTC ±{MAX_BTC_CORR}, объём ≥300K). Растущих к чистым Bearish OB монет сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} крипто-пар [1H+4H+1D+1W] (автономны от BTC ±{MAX_BTC_CORR}, объём ≥300K). Подходящих сетапов к чистым Bearish OB сейчас нет.");return
     res.sort(key=lambda x:(x["prio"],-x["vol"]))
     sep = "-" * 20
     hdr = f"📦 <b>[КРИПТА ШОРТ] Подход вверх к чистым OB [1H–1W]</b> (автономны от BTC ±{MAX_BTC_CORR}, проверено {len(syms)} пар):\n"
