@@ -174,19 +174,15 @@ def eval_trade(s1, ob):
 
 def tg(txt):
     u = f"{TG}/bot{BOT}/sendMessage"
-    ch, cur = [], ""
-    for ln in txt.split("\n"):
-        if len(cur) + len(ln) + 1 > 3800:
-            ch.append(cur); cur = ln
-        else:
-            cur = f"{cur}\n{ln}" if cur else ln
-    if cur: ch.append(cur)
-    for part in ch:
-        try:
-            urllib.request.urlopen(urllib.request.Request(
-                u, data=urllib.parse.urlencode({"chat_id": CID, "text": part, "parse_mode": "HTML"}).encode()), timeout=10)
-        except Exception as e:
-            print("TG error:", e)
+    data = urllib.parse.urlencode({
+        "chat_id": CID,
+        "text": txt[:4000],
+    }).encode()
+    try:
+        urllib.request.urlopen(urllib.request.Request(u, data=data), timeout=10)
+        print("TG OK")
+    except Exception as e:
+        print("TG error:", e)
 
 def main():
     btc = get_history("BTC-USDT", "4h")
@@ -229,7 +225,7 @@ def main():
                              "btc": ctx, "t1d": t1d, "res": res, "r": r})
         time.sleep(0.1)
 
-    lines = [f"🧪 <b>Диагностика OB (1 мес, ≥400K, автономные от BTC)</b>",
+    lines = ["Диагностика OB (1 мес, >=400K, автономные от BTC)",
              f"Проверено пар: {len(syms)} | Автономных: {len(auto_list)}"]
     if auto_list:
         lines.append("Автономные: " + ", ".join(s.replace("-USDT","") for s, _ in auto_list[:30]) + ("..." if len(auto_list) > 30 else ""))
@@ -245,7 +241,7 @@ def main():
         g = defaultdict(list)
         for r in closed:
             g[key_fn(r)].append(r["r"])
-        out = [f"<b>{label}</b>"]
+        out = [f"{label}"]
         for k, v in sorted(g.items(), key=lambda x: -sum(x[1])/len(x[1])):
             wins = sum(1 for x in v if x > 0)
             out.append(f"  {k}: n={len(v)} win={wins/len(v)*100:.0f}% avgR={sum(v)/len(v):+.2f}")
