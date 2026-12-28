@@ -172,17 +172,20 @@ def is_rising_to_ob(s1,cs4,pr):
     if len(cs4)>=3:
         return pr>float(cs4[-2]["close"])
     return False
-def scan_smc_ob(cs,pr,hi,depth,tf_name="4H"):
+def scan_smc_ob(cs,pr,hi,depth,tf_name="4H",require_sweep=False):
     if len(cs)<15 or pr<=0:return None
     if any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
     atr=calc_atr(cs)
     if atr<=0:return None
     min_drop=atr*1.5
-    for i in range(len(cs)-3,max(4,len(cs)-depth),-1):
+    for i in range(len(cs)-3,max(5,len(cs)-depth),-1):
         op_i,cl_i,hi_i,lo_i=float(cs[i]["open"]),float(cs[i]["close"]),float(cs[i]["high"]),float(cs[i]["low"])
         if hi_i<=lo_i or i+3>=len(cs):continue
         # 1. Локальный пик (любой цвет свечи: зелёная, доджи или красная)
         if hi_i<max(float(cs[i-1]["high"]),float(cs[i-2]["high"]),float(cs[i+1]["high"])):continue
+        # Для 15M обязателен закол/снятие предыдущего локального хая (как на COREUSDT)
+        swept_prev=hi_i>max(float(c["high"]) for c in cs[max(0,i-6):i])
+        if require_sweep and not swept_prev:continue
         sh=hi_i;swp=hi>sh
         # 2. Блок ещё не пробит
         if any(float(c["high"])>=sh*0.999 for c in cs[i+1:-2]):continue
@@ -200,12 +203,13 @@ def scan_smc_ob(cs,pr,hi,depth,tf_name="4H"):
         mi=min(range(len(cs[i+1:-2])),key=lambda k:float(cs[i+1:-2][k]["low"]))
         if len(cs[i+1:-2][mi:])>1 and any(float(c["high"])>=obl_v for c in cs[i+1:-2][mi+1:]):continue
         dist=((sh-pr)/sh)*100
-        max_d=6.5 if tf_name=="4H" else 4.5
+        max_d=6.5 if tf_name=="4H" else (4.5 if tf_name=="1H" else 2.8)
         if not swp and dist>max_d:continue
         if swp and (((hi-sh)/sh)*100>3.0 or max(0.0,dist)>1.2):continue
+        sw_tag=" + СНЯТИЕ ХАЯ" if swept_prev else ""
         st=f"🔥 <b>СВЕЖИЙ СВИП [OB {tf_name}]</b> <code>{fmt(obl_v)}–{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ПОДХОД ВВЕРХ К [{tf_name}] OB</b> <code>{fmt(obl_v)}–{fmt(sh)}</code> (до зоны <b>{round(max(0.0,((obl_v-pr)/pr)*100),1)}%</b>)"
-        md=f"📦 <b>BEARISH OB + FVG [{tf_name}] (Пик + Имбаланс)</b>"
-        return {"st":st,"pb":round(max(0.0,dist),1),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name}
+        md=f"📦 <b>BEARISH OB + FVG [{tf_name}] (Пик{sw_tag} + Имбаланс)</b>"
+        return {"st":st,"pb":round(max(0.0,dist),1),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name,"swp":swept_prev}
     return None
 
 def check_ob(sym):
@@ -227,28 +231,45 @@ def check_ob(sym):
 
     if not is_rising_to_ob(s1,cs,pr):return None
 
+    r15=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"15m","limit":90})
+    s15=sorted(r15,key=lambda x:int(x["time"])) if r15 and len(r15)>=25 else list()
+
     w_txt=f" | 1W: <b>{round(r_1w,2)}</b>" if r_1w is not None else " (новая монета)"
     bt=f"✅ <b>Глобально автономна от BTC</b> (1D 60д: <b>{round(r_1d,2)}</b>{w_txt})"
 
     hi_1h=max(float(s1[-1]["high"]),float(s1[-2]["high"])) if len(s1)>=2 else hi
-    ob4=scan_smc_ob(cs,pr,hi,72,"4H")
-    ob1=scan_smc_ob(s1,pr,hi_1h,96,"1H") if len(s1)>=30 else None
-    cands=[x for x in (ob4,ob1) if x]
+    hi_15=max(float(s15[-1]["high"]),float(s15[-2]["high"])) if len(s15)>=2 else hi_1h
+
+    ob4=scan_smc_ob(cs,pr,hi,72,"4H",False)
+    ob1=scan_smc_ob(s1,pr,hi_1h,96,"1H",False) if len(s1)>=30 else None
+    ob15_raw=scan_smc_ob(s15,pr,hi_15,64,"15M",True) if len(s15)>=30 else None
+
+    # 15M засчитываем только в премиум-зоне 4H (верхние 35% диапазона) или при совпадении с 4H/1H OB
+    ob15=None
+    if ob15_raw:
+        hl4,hh4=min(float(c["low"]) for c in cs[-30:]),max(float(c["high"]) for c in cs[-30:])
+        in_prem=hh4>hl4 and ((ob15_raw["obh"]-hl4)/(hh4-hl4))>=0.65
+        near_htf=any(abs(x["obh"]-ob15_raw["obh"])/ob15_raw["obh"]<=0.02 for x in (ob4,ob1) if x)
+        if in_prem or near_htf:ob15=ob15_raw
+
+    cands=[x for x in (ob4,ob1,ob15) if x]
     if not cands:return None
 
-    base=ob4 if ob4 else ob1
+    base=ob4 if ob4 else (ob1 if ob1 else ob15)
     obh,obl=base["obh"],base["obl"]
-    synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
+    synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.02]
     obtf="+".join(synced) if synced else base["tf"]
     extra=list()
-    if len(synced)>1:extra.append(f"🔥 <b>СИНХРОН [4H+1H]</b> — ордер-блок совпадает на обоих таймфреймах!")
+    if len(synced)>1:extra.append(f"🔥 <b>СИНХРОН ТФ [{obtf}]</b> — ювелирный вход подтверждён на нескольких ТФ!")
+    elif base["tf"]=="15M":extra.append("🎯 <b>15M СВИП В ПРЕМИУМ-ЗОНЕ 4H</b> — локальный закол хая перед разворотом!")
+
     ftf,fb=None,None
-    for t_name,t_cs,lb in (("1H",s1,45),("4H",cs,100)):
+    for t_name,t_cs,lb in (("15M",s15,50),("1H",s1,45),("4H",cs,100)):
         fb=fvg_b(t_cs,pr,lb)
         if fb:ftf=t_name;break
     tgt=f"FVG цель [{ftf}]: <code>{fb[0]}–{fb[1]}</code>" if fb else "Цель: ближайший пул ликвидности снизу"
     dp,tot=depth_info(sym,obl,obh,pr,cs,s1)
-    prio=1 if "4H" in obtf else 2
+    prio=1 if "4H" in obtf else (2 if "1H" in obtf else 3)
     return {"prio":prio,"s":disp_name(sym),"tf":obtf,"st":base["st"],"pb":base["pb"],"obl":fmt(obl),"obh":fmt(obh),"tgt":tgt,"dp":dp,"vol":tot,"fr":fund_tag(sym),"pr":fmt(pr),"sc":senior_ctx(csw,csd,obl,obh,pr,extra),"bt":bt,"md":base["md"]}
 
 def tg(txt):
@@ -273,10 +294,10 @@ def main():
     tk=gbx("/openApi/swap/v2/quote/ticker");vm={t.get("symbol",""):(float(t.get("quoteVolume") or 0) or float(t.get("volume") or 0)*float(t.get("lastPrice") or 0)) for t in (tk if isinstance(tk,list) else list())}
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
-    if not res:tg(f"Проверено {len(syms)} крипто-пар [1H+4H] (автономны от BTC ±{MAX_BTC_CORR}, объём ≥300K). Свежих 1H/4H Bearish OB на подходе сейчас нет.");return
+    if not res:tg(f"Проверено {len(syms)} крипто-пар [15M+1H+4H] (автономны от BTC ±{MAX_BTC_CORR}, объём ≥300K). Свежих Bearish OB на подходе сейчас нет.");return
     res.sort(key=lambda x:(x["prio"],-x["vol"]))
     sep = "-" * 20
-    hdr = f"📦 <b>[КРИПТА ШОРТ] Свежие Bearish OB + FVG [4H / 1H]</b> (автономны от BTC ±{MAX_BTC_CORR}, проверено {len(syms)} пар):\n"
+    hdr = f"📦 <b>[КРИПТА ШОРТ] Свежие Bearish OB + FVG [4H / 1H / 15M]</b> (автономны от BTC ±{MAX_BTC_CORR}, проверено {len(syms)} пар):\n"
     rows = [f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  Зона: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n{sep}" for r in res]
     tg("\n".join([hdr] + rows))
 
