@@ -10,11 +10,15 @@ BX = H + "open-api." + "bingx" + ".com"
 HDR = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 FEE_PCT = 0.1
 MIN_VOL = 400000.0
-MONTHS = 1
-MAX_SYMS = 80
+MONTHS = 3
+MAX_SYMS = 250
 CORR_SHORT = 7 * 6
 CORR_MID = 30 * 6
-CORR_THR = 0.35
+CORR_THR_SHORT = 0.60
+CORR_THR_MID = 0.45
+IMPULSE_PCT = 1.5
+IMPULSE_FOLLOW = 0.5
+STAB_MIN = 0.60
 
 def fj(u, r=3):
     for i in range(r):
@@ -72,14 +76,36 @@ def corr_on(btc_map, cs, n):
     if dx <= 0 or dy <= 0: return 0.0
     return sum((x - mx) * (y - my) for x, y in pairs) / ((dx * dy) ** 0.5)
 
-def autonomy(btc_map, cs):
+def btc_impulse_stability(btc_map, btc_cs, cs):
+    """Доля импульсов BTC (|ход| > IMPULSE_PCT), на которых монета НЕ пошла за BTC."""
+    total, ignore = 0, 0
+    coin_map = {int(c["time"]): ret(c) for c in cs}
+    for bc in btc_cs:
+        t = int(bc["time"])
+        if t not in coin_map: continue
+        bm = ret(bc)
+        if abs(bm) < IMPULSE_PCT: continue
+        cm = coin_map[t]
+        total += 1
+        # пошла ли за BTC: тот же знак и амплитуда > IMPULSE_FOLLOW * |bm|
+        follow = (bm > 0 and cm > IMPULSE_FOLLOW * bm) or (bm < 0 and cm < IMPULSE_FOLLOW * bm)
+        if not follow:
+            ignore += 1
+    return ignore, total
+
+def autonomy(btc_map, btc_cs, cs):
     r7 = corr_on(btc_map, cs, CORR_SHORT)
     r30 = corr_on(btc_map, cs, CORR_MID)
     if r7 is None or r30 is None: return None
-    return {"r7": r7, "r30": r30}
+    ig, tot = btc_impulse_stability(btc_map, btc_cs, cs)
+    stab = ig / tot if tot else None
+    return {"r7": r7, "r30": r30, "stab_ig": ig, "stab_tot": tot, "stab": stab}
 
 def is_autonomous(a):
-    return a is not None and a["r7"] < CORR_THR and a["r30"] < CORR_THR
+    if a is None: return False
+    if not (a["r7"] < CORR_THR_SHORT and a["r30"] < CORR_THR_MID): return False
+    if a["stab"] is None: return False
+    return a["stab"] >= STAB_MIN
 
 def atr(cs, n=20):
     sub = cs[-n-1:-1] if len(cs) > n+1 else cs[:-1]
@@ -195,13 +221,14 @@ def main():
     syms = [c["symbol"] for c in cs if c.get("status") == 1 and c.get("currency") == "USDT"
             and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET"))
             and (not vm or vm.get(c["symbol"], 0) >= MIN_VOL)]
+    syms.sort(key=lambda s: vm.get(s, 0), reverse=True)
     syms = syms[:MAX_SYMS]
 
     rows, auto_list = [], []
     for sym in syms:
         cs4 = get_history(sym, "4h")
         if len(cs4) < 80: continue
-        a = autonomy(btc_map, cs4)
+        a = autonomy(btc_map, btc, cs4)
         if not is_autonomous(a): continue
         auto_list.append((sym, a))
         s1 = get_history(sym, "1h")
@@ -225,10 +252,14 @@ def main():
                              "btc": ctx, "t1d": t1d, "res": res, "r": r})
         time.sleep(0.1)
 
-    lines = ["Диагностика OB (1 мес, >=400K, автономные от BTC)",
+    lines = ["Диагностика OB (3 мес, >=400K, автономные от BTC + устойчивость к импульсам)",
              f"Проверено пар: {len(syms)} | Автономных: {len(auto_list)}"]
     if auto_list:
-        lines.append("Автономные: " + ", ".join(s.replace("-USDT","") for s, _ in auto_list[:30]) + ("..." if len(auto_list) > 30 else ""))
+        parts = []
+        for s, a in auto_list[:50]:
+            st = f"{a['stab_ig']}/{a['stab_tot']}={int(a['stab']*100)}%" if a["stab"] is not None else "n/a"
+            parts.append(f"{s.replace('-USDT','')}(r7={a['r7']:.2f},r30={a['r30']:.2f},уст={st})")
+        lines.append("Автономные: " + ", ".join(parts) + ("..." if len(auto_list) > 50 else ""))
     if not rows:
         lines.append("Сигналов нет.")
         tg("\n".join(lines)); return
