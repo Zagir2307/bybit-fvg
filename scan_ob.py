@@ -5,7 +5,7 @@ BOT=os.environ["BOT_TOKEN"].strip().strip("<>")
 if BOT.lower().startswith("bot"):BOT=BOT[3:].strip()
 CID=os.environ["CHAT_ID"].strip().strip("<>")
 REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
-MIN_VOL=800000.0
+MIN_VOL=350000.0
 RUN_MINS=55
 LOOP_SEC=900
 H="https://"
@@ -129,6 +129,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
+
 def fvg_b(cs,pr,lookback=150):
     if not cs or len(cs)<5:return None
     cl=cs[:-1]
@@ -182,6 +183,7 @@ def calc_atr(cs,n=20):
     sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
     trs=[max(float(sub[k]["high"])-float(sub[k]["low"]),abs(float(sub[k]["high"])-float(sub[k-1]["close"])),abs(float(sub[k]["low"])-float(sub[k-1]["close"]))) for k in range(1,len(sub))]
     return sum(trs)/len(trs) if trs else 0.0
+
 def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
@@ -193,10 +195,13 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     for i in range(len(cs)-gap,max(5,len(cs)-depth),-1):
         if float(cs[i]["high"])<=float(cs[i]["low"]) or i+2>=len(cs):continue
         sh=float(cs[i]["high"]);swp=hi>sh
-        is_fvg=sh<float(cs[i-1]["high"]) and float(cs[i+1]["high"])<float(cs[i-1]["low"])
+        fvg_top=float(cs[i-1]["low"]);fvg_bot=float(cs[i+1]["high"])
+        body=float(cs[i]["open"])-float(cs[i]["close"])
+        gap_sz=fvg_top-fvg_bot
+        is_fvg=body>=atr*0.8 and fvg_bot>0 and gap_sz>=atr*0.8 and (gap_sz/fvg_bot)*100>=1.0
         if is_fvg:
-            fvg_top=float(cs[i-1]["low"])
-            if any(float(c["high"])>=fvg_top for c in cs[i+2:-1]):continue
+            fvg_mid=fvg_bot+gap_sz*0.5
+            if any(float(c["high"])>=fvg_mid for c in cs[i+2:-1]):continue
             sh=fvg_top;swp=hi>sh
         else:
             sw_hi=max(float(cs[i]["high"]),float(cs[i-1]["high"]),float(cs[i-2]["high"]))
@@ -204,29 +209,40 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
             if len(lb)<3 or sw_hi<=max(float(c["high"]) for c in lb):continue
             sh=sw_hi;swp=hi>sh
         if not is_fvg and strict and (sh-min(float(c["low"]) for c in cs[:i-2]))<atr*1.0:continue
-        if any(float(c["high"])>=sh*0.999 for c in cs[i+1:-1]):continue
+        if not is_fvg and any(float(c["high"])>=sh*0.999 for c in cs[i+1:-1]):continue
         if not swp and not is_fvg and any(float(c["high"])>sh*1.015 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-60):i-2],start=max(0,i-60))):continue
         fk=i if is_fvg else next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
         if fk is None or len(cs[i+1:-1])<min_bars:continue
         min_l=min(float(c["low"]) for c in cs[i+1:-1])
         if (sh-min_l)<min_drop:continue
-        if strict and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
-        if not strict and tf_name=="1D" and (len(cs)-1-i)>5 and ((sh-min_l)/sh)*100<12.0:continue
+        if not is_fvg and strict and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
+        if not is_fvg and not strict and tf_name=="1D" and (len(cs)-1-i)>5 and ((sh-min_l)/sh)*100<12.0:continue
         mi=min(range(len(cs[i+1:-1])),key=lambda k:float(cs[i+1:-1][k]["low"]))
-        if (strict and not is_fvg and mi<1) or max(float(c["high"]) for c in cs[i+1:-1][mi:])>=sh*0.999:continue
-        obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else float(cs[fk]["low"])
+        if not is_fvg and ((strict and mi<1) or max(float(c["high"]) for c in cs[i+1:-1][mi:])>=sh*0.999):continue
+        obl_v=fvg_bot if is_fvg else float(cs[fk]["low"])
         if not is_fvg and ((sh-obl_v)/sh)>0.065:obl_v=min(float(cs[i]["open"]),float(cs[i]["close"]))
-        chk_lvl=(obl_v+(sh-obl_v)*0.75) if is_fvg else obl_v
-        if len(cs[i+1:-1][mi:])>1 and any(float(c["high"])>=chk_lvl for c in cs[i+1:-1][mi+1:]):continue
+        if not is_fvg and len(cs[i+1:-1][mi:])>1 and any(float(c["high"])>=obl_v for c in cs[i+1:-1][mi+1:]):continue
+        if is_fvg:
+            if pr>sh*1.035 or (swp and ((hi-sh)/sh)*100>3.5):continue
+            if pr<obl_v and ((obl_v-pr)/obl_v)*100>3.5:continue
+            dist=max(0.0,((sh-pr)/sh)*100)
+            if swp:
+                st=f"🔥 <b>СВИП</b> верха FVG <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)"
+            elif pr>=obl_v:
+                st=f"🎯 <b>ВНУТРИ FVG</b> (до верха <code>{fmt(sh)}</code> осталось <b>{round(dist,2)}%</b>)"
+            else:
+                st=f"⏳ <b>ДО ВХОДА В FVG</b> <code>{fmt(obl_v)}</code> осталось <b>{round(((obl_v-pr)/obl_v)*100,2)}%</b>"
+            md=f"🧲 <b>КРУПНЫЙ FVG [{tf_name}]</b>"
+            return {"st":st,"pb":round(dist,2),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name,"fvg":True}
         if pr<obl_v*0.98:continue
         eqh=any(abs(float(c["high"])-sh)/sh<=0.02 for idx,c in enumerate(cs[max(0,i-35):-1],start=max(0,i-35)) if abs(idx-i)>=3 and float(c["high"])>=sh*0.98)
         dist=((sh-pr)/sh)*100
         if not swp and (dist<0 or dist>3.5):continue
         if swp and (((hi-sh)/sh)*100>3.5 or max(0.0,dist)>3.5):continue
         lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh*1.02
-        md=f"🧲 <b>ПЕРЕКРЫТИЕ FVG + OB [{tf_name}]</b>" if is_fvg else ("⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else ("📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>"))
-        st=f"🔥 <b>СВИП</b> верха <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ДО ВЕРХА {'FVG' if is_fvg else 'OB'}</b> <code>{fmt(sh)}</code> осталось <b>{round(max(0.0,dist),2)}%</b>"
-        return {"st":st,"pb":round(max(0.0,dist),2),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name,"fvg":is_fvg}
+        md="⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else ("📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>")
+        st=f"🔥 <b>СВИП</b> верха <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ДО ВЕРХА OB</b> <code>{fmt(sh)}</code> осталось <b>{round(max(0.0,dist),2)}%</b>"
+        return {"st":st,"pb":round(max(0.0,dist),2),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name,"fvg":False}
     return None
 
 def check_ob(sym):
@@ -235,13 +251,13 @@ def check_ob(sym):
     cs=sorted(res,key=lambda x:int(x["time"]))
     r_btc=calc_btc_corr(cs)
     if r_btc is None or r_btc>=0.35:return None
-    pr=float(cs[-1]["close"]);hi=float(cs[-1]["high"])
+    pr=float(cs[-1]["close"]);hi=max(float(cs[-1]["high"]),float(cs[-2]["high"]))
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=7 else list()
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=7 else list()
     ob4=scan_tf(cs,pr,hi,320,7,True,"4H")
-    obd=scan_tf(csd,pr,float(csd[-1]["high"]),160,3,False,"1D") if csd else None
+    obd=scan_tf(csd,pr,max(float(csd[-1]["high"]),float(csd[-2]["high"])),160,3,False,"1D") if csd else None
     obw=scan_tf(csw,pr,float(csw[-1]["high"]),70,2,False,"1W") if csw else None
     cands=[x for x in (ob4,obd,obw) if x]
     if not cands:return None
@@ -302,4 +318,3 @@ def main():
         time.sleep(slp)
 
 if __name__=="__main__":main()
-
