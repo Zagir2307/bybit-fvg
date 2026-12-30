@@ -71,17 +71,19 @@ def fund_tag(sym):
     ml=min(nx) if nx else (max(0,int((nxt-nw)/60000)) if nxt>0 else 0);ts=f" (через {ml} мин)" if nx or nxt>0 else ""
     return f"🚨 <b>Фандинг [{ex}] {round(fr,2)}%{ts} — риск сквиза!</b>" if fr<=-0.15 else (f"✅ Фандинг [{ex}] +{round(fr,3)}%{ts}" if fr>=0.03 else f"💰 Фандинг [{ex}] {round(fr,3)}%{ts}")
 
-def btc_tag(cs):
-    if len(BTC_4H)<25 or len(cs)<25:return "🔗 Связь с BTC: нет данных"
+def calc_btc_corr(cs):
+    if len(BTC_4H)<25 or len(cs)<25:return None
     bm={int(c["time"]):(float(c["close"])-float(c["open"]))/float(c["open"])*100 for c in BTC_4H[-25:] if float(c["open"])>0}
     pr=[(bm[int(c["time"])],(float(c["close"])-float(c["open"]))/float(c["open"])*100) for c in cs[-25:] if int(c["time"]) in bm and float(c["open"])>0]
-    if len(pr)<12:return "🔗 Связь с BTC: мало данных"
+    if len(pr)<12:return None
     mx,my=sum(x for x,_ in pr)/len(pr),sum(y for _,y in pr)/len(pr)
     dx,dy=sum((x-mx)**2 for x,_ in pr),sum((y-my)**2 for _,y in pr)
-    r=sum((x-mx)*(y-my) for x,y in pr)/((dx*dy)**0.5) if dx>0 and dy>0 else 0.0
-    if r>=0.65:return "⚠️ <b>Ходит 1в1 за BTC</b> (опасно, если BTC пойдёт вверх)"
-    if r>=0.35:return "⚡ <b>Средне зависит от BTC</b> (смотри на биткоин перед входом)"
-    return "✅ <b>Живёт своей жизнью</b> (почти не зависит от BTC)"
+    return sum((x-mx)*(y-my) for x,y in pr)/((dx*dy)**0.5) if dx>0 and dy>0 else 0.0
+
+def btc_tag(cs):
+    r=calc_btc_corr(cs)
+    if r is None:return "🔗 Связь с BTC: нет данных"
+    return f"✅ <b>Живёт своей жизнью</b> (корр. BTC: <b>{round(r,2)}</b>)"
 def vol_1h(s1,cs4):
     qv=lambda c:float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"])
     if not s1 or len(s1)<6:return qv(cs4[-2])/240.0,"📊 1H объём: нет данных"
@@ -180,7 +182,6 @@ def calc_atr(cs,n=20):
     sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
     trs=[max(float(sub[k]["high"])-float(sub[k]["low"]),abs(float(sub[k]["high"])-float(sub[k-1]["close"])),abs(float(sub[k]["low"])-float(sub[k-1]["close"]))) for k in range(1,len(sub))]
     return sum(trs)/len(trs) if trs else 0.0
-
 def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
@@ -231,7 +232,10 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
 def check_ob(sym):
     res=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":350})
     if not res or len(res)<30:return None
-    cs=sorted(res,key=lambda x:int(x["time"]));pr=float(cs[-1]["close"]);hi=float(cs[-1]["high"])
+    cs=sorted(res,key=lambda x:int(x["time"]))
+    r_btc=calc_btc_corr(cs)
+    if r_btc is None or r_btc>=0.35:return None
+    pr=float(cs[-1]["close"]);hi=float(cs[-1]["high"])
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
     csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=7 else list()
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
