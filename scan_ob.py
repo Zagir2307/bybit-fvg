@@ -129,6 +129,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}{tr}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu)
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж в OB: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot
+
 def fvg_b(cs,pr,lookback=150):
     if not cs or len(cs)<5:return None
     cl=cs[:-1]
@@ -220,10 +221,10 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if not is_fvg and ((sh-obl_v)/sh)>0.065:obl_v=min(float(cs[i]["open"]),float(cs[i]["close"]))
         if not is_fvg and len(cs[i+1:-1][mi:])>1 and any(float(c["high"])>=obl_v for c in cs[i+1:-1][mi+1:]):continue
         if is_fvg:
-            fill_pct=((max(pr,hi)-obl_v)/gap_sz)*100
-            if fill_pct<90.0:continue
-            if pr>sh*1.035 or (swp and ((hi-sh)/sh)*100>3.5):continue
+            fill_pct=((pr-obl_v)/gap_sz)*100
             dist=max(0.0,((sh-pr)/sh)*100)
+            if fill_pct<90.0:continue
+            if pr>sh*1.035 or dist>3.5 or (swp and ((hi-sh)/sh)*100>3.5):continue
             st=f"🔥 <b>СВИП</b> верха FVG <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"🎯 <b>FVG перекрыт на {int(min(100,fill_pct))}%</b> (до верха <code>{fmt(sh)}</code> осталось <b>{round(dist,2)}%</b>)"
             return {"st":st,"pb":round(dist,2),"obl":obl_v,"obh":sh,"md":f"🧲 <b>КРУПНЫЙ FVG [{tf_name}]</b>","tf":tf_name,"fvg":True}
         if pr<obl_v*0.98:continue
@@ -249,13 +250,13 @@ def check_ob(sym):
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
     csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=7 else list()
     ob4=scan_tf(cs,pr,hi,320,7,True,"4H")
-    obd=scan_tf(csd,pr,max(float(csd[-1]["high"]),float(csd[-2]["high"])),160,3,False,"1D") if csd else None
+    obd=scan_tf(csd,pr,float(csd[-1]["high"]),160,3,False,"1D") if csd else None
     obw=scan_tf(csw,pr,float(csw[-1]["high"]),70,2,False,"1W") if csw else None
     cands=[x for x in (ob4,obd,obw) if x]
     if not cands:return None
     base=ob4 if ob4 else (obd if obd else obw)
     obh,obl=base["obh"],base["obl"]
-    key=f"{sym}:{base['tf']}:{round(obh,6)}"
+    key=f"{sym}:{round(obh,5)}"
     if key in SENT:return None
     synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
     obtf="+".join(synced) if synced else base["tf"]
