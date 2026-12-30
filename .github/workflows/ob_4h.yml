@@ -1,14 +1,22 @@
-name: BingX 4H OB + FVG + Smart OrderBook
+name: Peak OB Scanner
+
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 7-17 * * *'
+
 jobs:
-  scan_ob:
+  scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 58
     steps:
       - uses: actions/checkout@v4
-      - name: Run Scanner
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run live scanner
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
-        run: python3 scan_ob.py
+          RELAY_URL: ${{ secrets.RELAY_URL }}
+        run: python scan_ob.py
