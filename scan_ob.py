@@ -180,6 +180,7 @@ def calc_atr(cs,n=20):
     sub=cs[-n-1:-1] if len(cs)>n+1 else cs[:-1]
     trs=[max(float(sub[k]["high"])-float(sub[k]["low"]),abs(float(sub[k]["high"])-float(sub[k-1]["close"])),abs(float(sub[k]["low"])-float(sub[k-1]["close"]))) for k in range(1,len(sub))]
     return sum(trs)/len(trs) if trs else 0.0
+
 def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
     if len(cs)<15 or pr<=0:return None
     if strict and any(((float(c["high"])-float(c["low"]))/float(c["low"]))*100>65.0 for c in cs[-15:] if float(c["low"])>0):return None
@@ -203,7 +204,7 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
             sh=sw_hi;swp=hi>sh
         if not is_fvg and strict and (sh-min(float(c["low"]) for c in cs[:i-2]))<atr*1.0:continue
         if any(float(c["high"])>=sh*0.999 for c in cs[i+1:-1]):continue
-        if not swp and any(float(c["high"])>sh*1.015 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-60):i-2],start=max(0,i-60))):continue
+        if not swp and not is_fvg and any(float(c["high"])>sh*1.015 and not any(float(x["high"])>float(c["high"]) for x in cs[k+1:-1]) for k,c in enumerate(cs[max(0,i-60):i-2],start=max(0,i-60))):continue
         fk=i if is_fvg else next((k for k in range(i,min(i+7,len(cs)-2)) if float(cs[k+2]["high"])<float(cs[k]["low"])),None)
         if fk is None or len(cs[i+1:-1])<min_bars:continue
         min_l=min(float(c["low"]) for c in cs[i+1:-1])
@@ -211,19 +212,20 @@ def scan_tf(cs,pr,hi,depth,gap,strict=True,tf_name="4H"):
         if strict and (len(cs)-1-i)>18 and ((sh-min_l)/sh)*100<7.5:continue
         if not strict and tf_name=="1D" and (len(cs)-1-i)>5 and ((sh-min_l)/sh)*100<12.0:continue
         mi=min(range(len(cs[i+1:-1])),key=lambda k:float(cs[i+1:-1][k]["low"]))
-        if (strict and mi<1) or max(float(c["high"]) for c in cs[i+1:-1][mi:])>=sh*0.999:continue
+        if (strict and not is_fvg and mi<1) or max(float(c["high"]) for c in cs[i+1:-1][mi:])>=sh*0.999:continue
         obl_v=max(float(cs[i+1]["high"]),min(float(cs[i]["open"]),float(cs[i]["close"]))) if is_fvg else float(cs[fk]["low"])
         if not is_fvg and ((sh-obl_v)/sh)>0.065:obl_v=min(float(cs[i]["open"]),float(cs[i]["close"]))
-        if len(cs[i+1:-1][mi:])>1 and any(float(c["high"])>=obl_v for c in cs[i+1:-1][mi+1:]):continue
-        if pr<obl_v*0.992:continue
+        chk_lvl=(obl_v+(sh-obl_v)*0.75) if is_fvg else obl_v
+        if len(cs[i+1:-1][mi:])>1 and any(float(c["high"])>=chk_lvl for c in cs[i+1:-1][mi+1:]):continue
+        if pr<obl_v*0.98:continue
         eqh=any(abs(float(c["high"])-sh)/sh<=0.02 for idx,c in enumerate(cs[max(0,i-35):-1],start=max(0,i-35)) if abs(idx-i)>=3 and float(c["high"])>=sh*0.98)
         dist=((sh-pr)/sh)*100
-        if not swp and (dist<0 or dist>2.0):continue
-        if swp and (((hi-sh)/sh)*100>3.5 or max(0.0,dist)>2.0):continue
+        if not swp and (dist<0 or dist>3.5):continue
+        if swp and (((hi-sh)/sh)*100>3.5 or max(0.0,dist)>3.5):continue
         lh=max((float(c["high"]) for c in cs[max(0,i-45):max(0,i-4)]),default=0.0)>sh*1.02
         md=f"🧲 <b>ПЕРЕКРЫТИЕ FVG + OB [{tf_name}]</b>" if is_fvg else ("⚖️ <b>EQH (Равные хаи) + OB</b>" if eqh else ("📉 <b>ПАДАЮЩИЙ РЫНОК (LH)</b>" if lh else "⚖️ <b>ДИАПАЗОН / ТЕСТ ХАЯ</b>"))
-        st=f"🔥 <b>СВИП</b> верха <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ДО ВЕРХА OB/FVG</b> <code>{fmt(sh)}</code> осталось <b>{round(max(0.0,dist),2)}%</b>"
-        return {"st":st,"pb":round(max(0.0,dist),2),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name}
+        st=f"🔥 <b>СВИП</b> верха <code>{fmt(sh)}</code> (<b>+{round(((hi-sh)/sh)*100,1)}%</b>)" if swp else f"⏳ <b>ДО ВЕРХА {'FVG' if is_fvg else 'OB'}</b> <code>{fmt(sh)}</code> осталось <b>{round(max(0.0,dist),2)}%</b>"
+        return {"st":st,"pb":round(max(0.0,dist),2),"obl":obl_v,"obh":sh,"md":md,"tf":tf_name,"fvg":is_fvg}
     return None
 
 def check_ob(sym):
@@ -243,7 +245,6 @@ def check_ob(sym):
     obh,obl=base["obh"],base["obl"]
     key=f"{sym}:{base['tf']}:{round(obh,6)}"
     if key in SENT:return None
-    if unmit_highs(csd,obh,0.08) or unmit_highs(csw,obh,0.08):return None
     synced=[x["tf"] for x in cands if abs(x["obh"]-obh)/obh<=0.015]
     obtf="+".join(synced) if synced else base["tf"]
     extra=list()
@@ -284,7 +285,7 @@ def scan_once():
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_ob,syms) if r]
     if not res:return
     res.sort(key=lambda x:x["vol"],reverse=True)
-    tg("\n".join([f"🚨 <b>ДО ВЕРХА OB/FVG ≤ 2% — Bearish OB [4H/1D/1W]</b>:\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
+    tg("\n".join([f"🚨 <b>ДО ВЕРХА OB/FVG ≤ 3.5% — Bearish OB [4H/1D/1W]</b>:\n"]+[f"• <b>{r['s']} [{r['tf']}]</b> — {r['st']}\n  {r['md']}\n  OB: <code>{r['obl']}–{r['obh']}</code> | {r['tgt']} (цена: <code>{r['pr']}</code>)\n  {r['bt']}\n  {r['sc']}\n  {r['dp']}\n  {r['fr']}\n────────────────────" for r in res]))
 
 def main():
     end_t=time.time()+RUN_MINS*60
@@ -297,3 +298,4 @@ def main():
         time.sleep(slp)
 
 if __name__=="__main__":main()
+
