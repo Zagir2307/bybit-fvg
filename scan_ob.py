@@ -5,7 +5,7 @@ BOT=os.environ["BOT_TOKEN"].strip().strip("<>")
 if BOT.lower().startswith("bot"):BOT=BOT[3:].strip()
 CID=os.environ["CHAT_ID"].strip().strip("<>")
 REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
-MIN_VOL=350000.0
+MIN_VOL=300000.0
 H="https://"
 BX=H+"open-api."+"bingx"+".com"
 BN=[H+f"fapi{i}."+"binance"+".com" for i in ("","1","2","3","4")]
@@ -166,9 +166,9 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot,False
 def find_unmitigated_bear_fvgs(cs,min_gap_pct=0.05,depth=180):
     out=list()
-    if not cs or len(cs)<4:return out
+    if not cs or len(cs)<3:return out
     start=max(0,len(cs)-depth)
-    hist=cs[:-2]
+    hist=cs[:-1]
     if len(hist)<2:return out
     for i in range(len(hist)-2,start-1,-1):
         fvg_top=float(hist[i]["low"])
@@ -178,11 +178,12 @@ def find_unmitigated_bear_fvgs(cs,min_gap_pct=0.05,depth=180):
         gap=fvg_top-fvg_bot
         if fvg_bot<=0 or gap<=0:continue
         if (gap/fvg_bot)*100.0<min_gap_pct:continue
-        if out and abs(out[-1]["bot"]-fvg_bot)/fvg_bot<0.0005 and fvg_top>out[-1]["top"]:
-            continue
         ob_cand=max(range(max(0,i-1),i+1),key=lambda k:float(hist[k]["high"]))
         ob_low=float(hist[ob_cand]["low"])
         ob_high=float(hist[ob_cand]["high"])
+        if out and abs(out[-1]["bot"]-fvg_bot)/fvg_bot<0.0005 and fvg_top>out[-1]["top"]:
+            out[-1]={"idx":i,"bot":fvg_bot,"top":fvg_top,"gap":gap,"ob_low":ob_low,"ob_high":ob_high}
+            continue
         out.append({"idx":i,"bot":fvg_bot,"top":fvg_top,"gap":gap,"ob_low":ob_low,"ob_high":ob_high})
     return out
 
@@ -205,8 +206,8 @@ def check_fvg_trigger(cs,pr,hi,tf_name,min_gap_pct,depth):
     for f in fvgs:
         fill_pct=((peak-f["bot"])/f["gap"])*100.0
         if fill_pct<75.0:continue
-        max_ov=12.0
-        max_dist=18.0
+        max_ov=15.0
+        max_dist=7.0
         swp=hi>f["top"]
         ov_pct=((hi-f["top"])/f["top"])*100.0 if swp else 0.0
         dist_pct=max(0.0,((f["top"]-pr)/f["top"])*100.0)
@@ -216,6 +217,7 @@ def check_fvg_trigger(cs,pr,hi,tf_name,min_gap_pct,depth):
         st=f"🔥 <b>СВИП верха FVG</b> <code>{fmt(f['top'])}</code> (<b>+{round(ov_pct,1)}%</b>)" if swp else f"🎯 <b>FVG перекрыт на {int(min(100,fill_pct))}%</b> (откат от верха <code>{fmt(f['top'])}</code>: <b>{round(dist_pct,2)}%</b>)"
         return {"tf":tf_name,"bot":f["bot"],"top":f["top"],"ob_low":f["ob_low"],"ob_high":f["ob_high"],"fill":round(min(100.0,fill_pct),1),"dist":round(dist_pct,2),"swp":swp,"st":st}
     return None
+
 def build_three_floors(trig,csm,csw,csd,pr):
     f1=f"1️⃣ <b>1-й этаж (FVG [{trig['tf']}] перекрыт):</b> <code>{fmt(trig['bot'])}–{fmt(trig['top'])}</code>"
     ob2_hi=trig["ob_high"]
@@ -264,6 +266,7 @@ def make_verdict(cvd_state,has_wall,fr_val,has_warn_up):
     if has_warn_up:
         return "⚠️ <b>ВЕРДИКТ:</b> Зона перекрыта, но выше есть старший FVG — заходим аккуратно"
     return "⏳ <b>ВЕРДИКТ:</b> Имбаланс перекрыт, ждём подтверждение (остановку по CVD или 1H)"
+
 def check_coin(sym):
     res4=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":200})
     if not res4 or len(res4)<45:return None
@@ -274,15 +277,15 @@ def check_coin(sym):
     if pr<=0:return None
 
     rm=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1M","limit":36})
-    csm=sorted(rm,key=lambda x:int(x["time"])) if rm and len(rm)>=4 else list()
+    csm=sorted(rm,key=lambda x:int(x["time"])) if rm and len(rm)>=3 else list()
     rw=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1w","limit":80})
-    csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=4 else list()
+    csw=sorted(rw,key=lambda x:int(x["time"])) if rw and len(rw)>=3 else list()
     rd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1d","limit":180})
-    csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=4 else list()
+    csd=sorted(rd,key=lambda x:int(x["time"])) if rd and len(rd)>=3 else list()
 
-    hi_m=max(float(csm[-1]["high"]),float(csm[-2]["high"])) if len(csm)>=2 else pr
-    hi_w=max(float(csw[-1]["high"]),float(csw[-2]["high"])) if len(csw)>=2 else pr
-    hi_d=max(float(csd[-1]["high"]),float(csd[-2]["high"])) if len(csd)>=2 else pr
+    hi_m=float(csm[-1]["high"]) if csm else pr
+    hi_w=float(csw[-1]["high"]) if csw else pr
+    hi_d=float(csd[-1]["high"]) if csd else pr
 
     trig_m=check_fvg_trigger(csm,pr,hi_m,"1M",0.05,36) if csm else None
     trig_w=check_fvg_trigger(csw,pr,hi_w,"1W",0.05,80) if csw else None
@@ -341,7 +344,7 @@ def main():
     syms=[c["symbol"] for c in cs if c.get("status")==1 and c.get("currency")=="USDT" and not any(c["symbol"].startswith(p) for p in ("NCCO","NCSK","NCSI","NCFX","NCET")) and (not vm or vm.get(c["symbol"],0)>=MIN_VOL)]
     res=[r for r in ThreadPoolExecutor(max_workers=6).map(check_coin,syms) if r]
     if not res:
-        tg(f"Проверено {len(syms)} крипто-пар (объём ≥350K). Подходящих перекрытий FVG [1M/1W/1D] ≥75% сейчас нет.")
+        tg(f"Проверено {len(syms)} крипто-пар (объём ≥300K). Подходящих перекрытий FVG [1M/1W/1D] ≥75% сейчас нет.")
         return
     res.sort(key=lambda x:(x["score"],x["vol"]),reverse=True)
     header=f"🐻 <b>[КРИПТА] Перекрытие FVG [1M/1W/1D] ≥75%</b> (проверено {len(syms)} пар):\n"
