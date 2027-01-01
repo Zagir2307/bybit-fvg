@@ -8,7 +8,7 @@ REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
 MIN_VOL=300000.0
 H="https://"
 BX=H+"open-api."+"bingx"+".com"
-BN=[H+f"fapi{i}."+"binance"+".com" for i in ("","1","2","3","4")]
+BN=[H+"data-api."+"binance"+".vision",H+"api."+"binance"+".com"]
 BY=[H+"api."+"bybit"+".com",H+"api."+"bytick"+".com"]
 OKX,BG,GT,TG=H+"www."+"okx"+".com",H+"api."+"bitget"+".com",H+"api."+"gateio"+".ws",H+"api."+"telegram"+".org"
 fmt=lambda v:f"{v:.8g}"
@@ -22,7 +22,7 @@ def fj(u,r=2):
     for i in range(r):
         try:
             with urllib.request.urlopen(urllib.request.Request(u,headers=HDR),timeout=8) as w:return json.loads(w.read().decode())
-        except Exception as e:ERR.append(f"{u[:40]} -> {e}");time.sleep(0.25+i*0.3)
+        except Exception as e:ERR.append(f"{u[:45]} -> {e}");time.sleep(0.25+i*0.3)
 
 def cf(u):
     d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}",2) if REL else None
@@ -39,7 +39,7 @@ def gbx(p,pr=None):
 
 def load_ex_symbols():
     global BN_SYMS,BY_SYMS
-    bd=cfm(BN,"/fapi/v1/exchangeInfo")
+    bd=cfm(BN,"/api/v3/exchangeInfo")
     if isinstance(bd,dict) and isinstance(bd.get("symbols"),list):
         BN_SYMS={s["symbol"] for s in bd["symbols"] if s.get("status")=="TRADING"}
     by=cfm(BY,"/v5/market/instruments-info?category=linear")
@@ -65,7 +65,7 @@ def pa(rows,m=1.0,div=1.0):
 def asks_ex(ex,sym,cl):
     if ex=="Binance":
         s,dv=res_sym(cl,BN_SYMS)
-        d=cfm(BN,f"/fapi/v1/depth?symbol={s}&limit=500")
+        d=cfm(BN,f"/api/v3/depth?symbol={s}&limit=500")
         return pa(d.get("asks") if isinstance(d,dict) else None,1.0,dv)
     if ex=="Bybit":
         s,dv=res_sym(cl,BY_SYMS)
@@ -87,10 +87,8 @@ def asks_ex(ex,sym,cl):
 
 def fund_tag(sym):
     cl,rt=sym.replace("-",""),list()
-    s_bn,_=res_sym(cl,BN_SYMS)
     s_by,_=res_sym(cl,BY_SYMS)
-    bd,by,bx=cfm(BN,f"/fapi/v1/premiumIndex?symbol={s_bn}"),cfm(BY,f"/v5/market/tickers?category=linear&symbol={s_by}"),gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
-    if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime") or 0),"Binance"))
+    by,bx=cfm(BY,f"/v5/market/tickers?category=linear&symbol={s_by}"),gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
     if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
         it=next(iter(by["result"]["list"]),{})
         if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime") or 0),"Bybit"))
@@ -128,7 +126,7 @@ def check_btc_independence(cs):
 
 def cvd_analysis(sym,cl):
     s_bn,_=res_sym(cl,BN_SYMS)
-    ks=cfm(BN,f"/fapi/v1/klines?symbol={s_bn}&interval=1h&limit=15")
+    ks=cfm(BN,f"/api/v3/klines?symbol={s_bn}&interval=1h&limit=15")
     bars,cvd,src=list(),0.0,"Binance"
     if isinstance(ks,list) and len(ks)>=10:
         for k in ks:
@@ -222,7 +220,6 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot,True
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu),False
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot,False
-
 def find_unmitigated_bear_fvgs(cs,min_gap_pct=0.05,depth=180):
     out=list()
     if not cs or len(cs)<4:return out
