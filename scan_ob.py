@@ -53,7 +53,6 @@ def res_sym(cl,ex_set):
     if f"10000{cl}" in ex_set:return f"10000{cl}",10000.0
     if cl.startswith("1000") and cl[4:] in ex_set:return cl[4:],0.001
     return cl,1.0
-
 def pa(rows,m=1.0,div=1.0):
     out=list()
     for x in rows or list():
@@ -99,6 +98,7 @@ def fund_tag(sym):
     if fr<=-0.15:return f"🚨 <b>Фандинг [{ex}] {round(fr,2)}%{ts} — толпа в шортах (риск сквиза)!</b>",fr
     if fr>=0.03:return f"✅ Фандинг [{ex}] +{round(fr,3)}%{ts}",fr
     return f"💰 Фандинг [{ex}] {round(fr,3)}%{ts}",fr
+
 def pearson_corr(cs,bars_cnt):
     if len(BTC_4H)<bars_cnt or len(cs)<bars_cnt:return None
     bm={int(c["time"]):(float(c["close"])-float(c["open"]))/float(c["open"])*100 for c in BTC_4H[-bars_cnt:] if float(c["open"])>0}
@@ -177,7 +177,6 @@ def cvd_analysis(sym,cl):
     if last["c"]>last["o"] and last["d"]>avg_v*0.22 and (wick_top/rng)<0.25:
         return "danger",f"🔴 <b>CVD [{src}]: АГРЕССИВНЫЕ ПОКУПКИ (НЕ ШОРТИТЬ!)</b> — цену толкают выше"
     return "neutral",f"⚪ <b>CVD [{src}]: ТИШИНА</b> — явного перекоса нет, ждём реакцию"
-
 def vol_1h(s1,cs4):
     qv=lambda c:float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"])
     if not s1 or len(s1)<6:return qv(cs4[-2])/240.0,"📊 1H объём: нет данных"
@@ -220,39 +219,54 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot,True
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu),False
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot,False
+
 def find_unmitigated_bear_fvgs(cs,min_gap_pct=0.05,depth=180):
     out=list()
     if not cs or len(cs)<4:return out
     hist=cs[:-1]
     start=max(1,len(hist)-depth)
     for i in range(len(hist)-2,start-1,-1):
+        if float(hist[i]["close"])>=float(hist[i]["open"]):continue
         fvg_top=float(hist[i-1]["low"])
         fvg_bot=float(hist[i+1]["high"])
         gap=fvg_top-fvg_bot
         if fvg_bot<=0 or gap<=0:continue
         if (gap/fvg_bot)*100.0<min_gap_pct:continue
         after=hist[i+2:]
-        if after and any(float(c["high"])>=fvg_bot+gap*0.75 for c in after):continue
+        if after and any(float(c["high"])>=fvg_bot+gap*0.90 for c in after):continue
         ob_cand=max(range(max(0,i-2),i+1),key=lambda k:float(hist[k]["high"]))
         ob_low=float(hist[ob_cand]["low"])
         ob_high=float(hist[ob_cand]["high"])
-        out.append({"idx":i,"bot":fvg_bot,"top":fvg_top,"gap":gap,"ob_low":ob_low,"ob_high":ob_high})
+        out.append({"idx":i,"bot":fvg_bot,"top":fvg_top,"gap":gap,"ob_low":ob_low,"ob_high":ob_high,"kind":"hist"})
     return out
-
-def check_live_three_candle_fvg(cs,pr,tf_name):
+def check_live_three_candle_fvg(cs,pr,tf_name,min_gap_pct=0.05):
     if not cs or len(cs)<3:return None
     c1,c2,c3=cs[-3],cs[-2],cs[-1]
-    c1_low=float(c1["low"])
-    c2_high=float(c2["high"])
+    if float(c2["close"])>=float(c2["open"]):return None
+    fvg_top=float(c1["low"])
     c2_low=float(c2["low"])
     c3_open=float(c3["open"])
-    c3_close=float(c3["close"])
-    if c1_low<=0 or c2_low<=0:return None
-    if c2_low<c1_low and c3_close>=c3_open and pr>=c1_low*0.995:
-        bot=min(c2_high,c1_low*0.99) if c2_high<c1_low else c2_low
-        ob_cand=max((c1,c2),key=lambda x:float(x["high"]))
-        return {"tf":tf_name,"bot":bot,"top":c1_low,"ob_low":float(ob_cand["low"]),"ob_high":float(ob_cand["high"]),"kind":"live"}
-    return None
+    c3_high=float(c3["high"])
+    if fvg_top<=0 or c2_low<=0 or c2_low>=fvg_top:return None
+    fvg_bot=max(c2_low,min(c3_open,float(c2["high"])))
+    if fvg_bot>=fvg_top:
+        fvg_bot=c2_low
+    gap=fvg_top-fvg_bot
+    if gap<=0 or (gap/fvg_bot)*100.0<min_gap_pct:return None
+    peak=max(pr,c3_high)
+    fill_pct=((peak-fvg_bot)/gap)*100.0
+    if fill_pct<90.0 or peak>fvg_top*1.02 or pr>fvg_top*1.02:return None
+    ob_cand=max((c1,c2),key=lambda x:float(x["high"]))
+    return {
+        "tf":tf_name,
+        "bot":fvg_bot,
+        "top":fvg_top,
+        "gap":gap,
+        "ob_low":float(ob_cand["low"]),
+        "ob_high":float(ob_cand["high"]),
+        "kind":"live_1_3",
+        "fill":fill_pct
+    }
 
 def find_nearest_swing_high(cs,ref_price,max_pct=35.0):
     if not cs or len(cs)<5:return None
@@ -268,13 +282,21 @@ def find_nearest_swing_high(cs,ref_price,max_pct=35.0):
 
 def build_structure_and_stage(csm,csw,csd,pr):
     for tf_name,cs,depth in (("1M",csm,36),("1W",csw,80),("1D",csd,180)):
-        if not cs:continue
-        cands=find_unmitigated_bear_fvgs(cs,0.05,depth)
-        live=check_live_three_candle_fvg(cs,pr,tf_name)
+        if not cs or len(cs)<3:continue
+        cur_high=float(cs[-1]["high"])
+        peak=max(pr,cur_high)
+
+        cands=list()
+        live=check_live_three_candle_fvg(cs,pr,tf_name,0.05)
         if live:cands.append(live)
+        cands.extend(find_unmitigated_bear_fvgs(cs,0.05,depth))
+
         for f in cands:
             f1_lo,f1_hi=f["bot"],f["top"]
             gap=max(1e-12,f1_hi-f1_lo)
+            fill_1=((peak-f1_lo)/gap)*100.0
+            if fill_1<90.0 or peak>f1_hi*1.02 or pr>f1_hi*1.02:
+                continue
 
             f2_lo=max(f1_hi,f["ob_low"])
             f2_hi=f["ob_high"]
@@ -293,23 +315,14 @@ def build_structure_and_stage(csm,csw,csd,pr):
             f3_hi=min([x for x in (hm,hw,hd) if x],default=None)
             rtf="1M" if (hm and f3_hi==hm) else ("1W" if (hw and f3_hi==hw) else "1D")
 
-            fill_1=((pr-f1_lo)/gap)*100.0
-            if fill_1>=75.0 and pr<=f1_hi*1.015:
-                if pr>f1_hi:
-                    stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG]</b> (свип верха <b>+{round(((pr-f1_hi)/f1_hi)*100,1)}%</b>)"
-                else:
-                    stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG]</b> (перекрыт на <b>{int(min(100,fill_1))}%</b>)"
-                zone_lo,zone_hi=f1_lo,f1_hi
-            elif has_f2 and f2_lo*0.995<=pr<=f2_hi*1.005:
-                stage=f"📍 <b>СЕЙЧАС: 2-й этаж [в зоне OB]</b> (1-й этаж [{tf_name} FVG] пробит)"
-                zone_lo,zone_hi=f2_lo,f2_hi
-            elif f3_hi and f3_hi*0.99<=pr<=f3_hi*1.015:
-                stage=f"📍 <b>СЕЙЧАС: 3-й этаж [у Крыши {rtf}]</b> (тест цельного хая)"
-                zone_lo,zone_hi=f3_hi*0.99,f3_hi*1.01
+            kind_tag=" [ЖИВОЙ FVG 1–3 свеча]" if f.get("kind")=="live_1_3" else ""
+            if peak>f1_hi:
+                stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG{kind_tag}]</b> (свип верха <b>+{round(((peak-f1_hi)/f1_hi)*100,1)}%</b>)"
             else:
-                continue
+                stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG{kind_tag}]</b> (перекрыт на <b>{int(min(100,fill_1))}%</b>)"
+            zone_lo,zone_hi=f1_lo,f1_hi
 
-            l1=f"1️⃣ <b>1-й этаж (FVG [{tf_name}]):</b> <code>{fmt(f1_lo)}–{fmt(f1_hi)}</code>"
+            l1=f"1️⃣ <b>1-й этаж (FVG [{tf_name}]{kind_tag}):</b> <code>{fmt(f1_lo)}–{fmt(f1_hi)}</code>"
             if has_f2:
                 p2=round(((f2_hi-pr)/pr)*100,1)
                 t2=f" (<b>+{p2}%</b>)" if f2_hi>pr else " (цена внутри)"
