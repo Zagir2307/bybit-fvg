@@ -149,6 +149,18 @@ def cvd_analysis(sym,cl):
                 delta=qv*((c-o)/rng_k)*0.6
                 cvd+=delta
                 bars.append({"o":o,"h":h,"l":l,"c":c,"v":qv,"d":delta,"cvd":cvd})
+        else:
+            bxd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":15})
+            brows=sorted(bxd,key=lambda x:int(x["time"])) if bxd and len(bxd)>=10 else list()
+            if brows:
+                src="BingX"
+                for k in brows:
+                    o,h,l,c=float(k["open"]),float(k["high"]),float(k["low"]),float(k["close"])
+                    qv=float(k.get("quoteVolume") or 0) or float(k.get("volume") or 0)*c
+                    rng_k=max(1e-12,h-l)
+                    delta=qv*((c-o)/rng_k)*0.6
+                    cvd+=delta
+                    bars.append({"o":o,"h":h,"l":l,"c":c,"v":qv,"d":delta,"cvd":cvd})
     if len(bars)<10:
         return "neutral","⚪ <b>CVD: ТИШИНА</b> (нет данных для расчёта)"
     rec,prev=bars[-6:],bars[-12:-6]
@@ -158,13 +170,10 @@ def cvd_analysis(sym,cl):
     last,prev_b=bars[-1],bars[-2]
     wick_top=max(last["h"]-max(last["o"],last["c"]),prev_b["h"]-max(prev_b["o"],prev_b["c"]))
     rng=max(1e-12,max(last["h"]-last["l"],prev_b["h"]-prev_b["l"]))
-    # Ложный откат (как на картинке PULLBACK): свечи чуть припали на сохнущем объёме, но CVD растёт
     if last["c"]<last["o"] and last["v"]<avg_v*0.85 and last["cvd"]>prev[-1]["cvd"]:
         return "danger",f"🔴 <b>CVD [{src}]: ЛОЖНЫЙ ОТКАТ (НЕ ШОРТИТЬ!)</b> — объём на спаде сохнет, крупные игроки покупают"
-    # Продавцы жмут вниз (как на картинке HAMMER): дельта падает, отскок слабый
     if (max_h_rec>=max_h_prev*0.995 and max_cvd_rec<max_cvd_prev and last["d"]<=0) or (last["d"]<0 and prev_b["d"]<0):
         return "sellers",f"🟢 <b>CVD [{src}]: ПРОДАВЦЫ ЖМУТ ВНИЗ</b> — крупные игроки продают (можно шортить)"
-    # Покупатели упёрлись в этаж (лимитный тормоз)
     if (last["d"]>avg_v*0.15 or prev_b["d"]>avg_v*0.15) and (wick_top/rng>=0.38 or last["c"]<prev_b["h"]*0.985):
         return "absorb",f"🟡 <b>CVD [{src}]: ПОКУПАТЕЛИ УПЁРЛИСЬ</b> — цену держат лимитками (ждём красную свечу и шортим)"
     if last["c"]>last["o"] and last["d"]>avg_v*0.22 and (wick_top/rng)<0.25:
@@ -213,6 +222,7 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
             return f"{pf} [{el}] ✅ 15с ({pct}% стоит)!</b>\n  📍 Цена стены: <code>{fmt(wp)}</code> | Размер: <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж: <b>${int(tot):,}</b> ({et}) | Перекос: <b>x{round(rt,1)}</b>\n  {v1h}\n  🌐 Биржи: {exl}",tot,True
         return f"⚠️ <b>СПУФ [{ex}] (сняли за 15с, осталось {pct}%)!</b>\n  📍 Была цена: <code>{fmt(wp)}</code> | Было: ${int(wu):,}\n  {v1h}\n  🌐 Биржи: {exl}",max(0.0,tot-wu),False
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot,False
+
 def find_unmitigated_bear_fvgs(cs,min_gap_pct=0.05,depth=180):
     out=list()
     if not cs or len(cs)<4:return out
@@ -260,7 +270,6 @@ def find_nearest_swing_high(cs,ref_price,max_pct=35.0):
     return min(cands) if cands else None
 
 def build_structure_and_stage(csm,csw,csd,pr):
-    # Собираем все неперекрытые 1-е этажи (FVG) по 1M, 1W, 1D и проверяем, где прямо сейчас стоит текущая цена (pr)
     for tf_name,cs,depth in (("1M",csm,36),("1W",csw,80),("1D",csd,180)):
         if not cs:continue
         cands=find_unmitigated_bear_fvgs(cs,0.05,depth)
@@ -269,7 +278,7 @@ def build_structure_and_stage(csm,csw,csd,pr):
         for f in cands:
             f1_lo,f1_hi=f["bot"],f["top"]
             gap=max(1e-12,f1_hi-f1_lo)
-            # Точная граница 2-го этажа (OB): строго ВЫШЕ 1-го этажа, без наложения границ
+
             f2_lo=max(f1_hi,f["ob_low"])
             f2_hi=f["ob_high"]
             for up_f in find_unmitigated_bear_fvgs(csd,0.05,120)+find_unmitigated_bear_fvgs(csw,0.05,80):
@@ -281,32 +290,28 @@ def build_structure_and_stage(csm,csw,csd,pr):
             has_f2=f2_hi>f2_lo*1.002
             top_2=f2_hi if has_f2 else f1_hi
 
-            # Точная граница 3-го этажа (Крыша): ближайший цельный хай строго ВЫШЕ 2-го этажа
             hm=find_nearest_swing_high(csm,top_2,35.0)
             hw=find_nearest_swing_high(csw,top_2,30.0)
             hd=find_nearest_swing_high(csd,top_2,25.0)
             f3_hi=min([x for x in (hm,hw,hd) if x],default=None)
             rtf="1M" if (hm and f3_hi==hm) else ("1W" if (hw and f3_hi==hw) else "1D")
 
-            # Проверяем, на каком этаже прямо сейчас стоит текущая цена (pr)
             fill_1=((pr-f1_lo)/gap)*100.0
-            if 75.0<=fill_1<=100.0:
-                stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG]</b> (перекрыт на <b>{int(min(100,fill_1))}%</b>)"
+            if fill_1>=75.0 and pr<=f1_hi*1.015:
+                if pr>f1_hi:
+                    stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG]</b> (свип верха <b>+{round(((pr-f1_hi)/f1_hi)*100,1)}%</b>)"
+                else:
+                    stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG]</b> (перекрыт на <b>{int(min(100,fill_1))}%</b>)"
                 zone_lo,zone_hi=f1_lo,f1_hi
-            elif has_f2 and f1_hi<pr<=f2_hi*1.005:
+            elif has_f2 and f2_lo*0.995<=pr<=f2_hi*1.005:
                 stage=f"📍 <b>СЕЙЧАС: 2-й этаж [в зоне OB]</b> (1-й этаж [{tf_name} FVG] пробит)"
                 zone_lo,zone_hi=f2_lo,f2_hi
-            elif f3_hi and top_2<pr<=f3_hi*1.015:
-                if pr>=f3_hi*0.985:
-                    stage=f"📍 <b>СЕЙЧАС: 3-й этаж [у Крыши {rtf}]</b> (тест цельного хая)"
-                    zone_lo,zone_hi=f3_hi*0.99,f3_hi*1.01
-                else:
-                    stage=f"📍 <b>СЕЙЧАС: между 2-м и 3-м этажом</b> (идёт к Крыше [{rtf}])"
-                    zone_lo,zone_hi=pr*0.995,f3_hi
+            elif f3_hi and f3_hi*0.99<=pr<=f3_hi*1.015:
+                stage=f"📍 <b>СЕЙЧАС: 3-й этаж [у Крыши {rtf}]</b> (тест цельного хая)"
+                zone_lo,zone_hi=f3_hi*0.99,f3_hi*1.01
             else:
                 continue
 
-            # Формируем чёткие, непересекающиеся строки всех 3 этажей
             l1=f"1️⃣ <b>1-й этаж (FVG [{tf_name}]):</b> <code>{fmt(f1_lo)}–{fmt(f1_hi)}</code>"
             if has_f2:
                 p2=round(((f2_hi-pr)/pr)*100,1)
@@ -339,11 +344,8 @@ def build_structure_and_stage(csm,csw,csd,pr):
             }
     return None
 def evaluate_reliability(cvd_state,has_wall,fr_val,btc_pump,has_warn_up):
-    # Замок 1: Реальная стена в стакане на текущем этаже (не спуф)
     lock1=bool(has_wall)
-    # Замок 2: Продавцы давят или покупатели упёрлись по CVD (и нет ложного отката)
     lock2=cvd_state in ("sellers","absorb")
-    # Замок 3: Безопасный фон (нет сильного минуса фандинга и биткоин не летит вертикально вверх)
     lock3=(fr_val>-0.15) and (not btc_pump)
 
     locks=int(lock1)+int(lock2)+int(lock3)
@@ -422,7 +424,8 @@ def main():
     bn_st="✅" if BN_SYMS else "❌"
     by_st="✅" if BY_SYMS else "❌"
     rel_st="ВКЛ" if REL else "ВЫКЛ"
-    conn_line=f"🌐 Связь: Binance {bn_st} | Bybit {by_st} | Relay: {rel_st}"
+    err_hint=f"\n⚠️ Причина: <code>{ERR[0][:80]}</code>" if (not BN_SYMS or not BY_SYMS) and ERR else ""
+    conn_line=f"🌐 Связь: Binance {bn_st} | Bybit {by_st} | Relay: {rel_st}{err_hint}"
 
     rb=gbx("/openApi/swap/v3/quote/klines",{"symbol":"BTC-USDT","interval":"4h","limit":200})
     BTC_4H=sorted(rb,key=lambda x:int(x["time"])) if rb else list()
