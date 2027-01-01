@@ -83,17 +83,14 @@ def check_btc_independence(cs):
     r7=pearson_corr(cs,42)
     r_eff=r30 if r30 is not None else r7
     if r_eff is None:return False,None,""
-    ok=(r30 is not None and r30<0.35) or (r7 is not None and r7<0.30)
+    ok=-0.25<r_eff<0.35
     if not ok:return False,r_eff,""
     warn=""
     if len(BTC_4H)>=2:
         bo,bc=float(BTC_4H[-1]["open"]),float(BTC_4H[-1]["close"])
         if bo>0 and ((bc-bo)/bo)*100>=1.8:
             warn=f"\n  ⚠️ <b>ВНИМАНИЕ: BTC на импульсе вверх (+{round(((bc-bo)/bo)*100,1)}% на 4H) — риск сквиза выше!</b>"
-    if r_eff<=-0.25:
-        lbl=f"🔄 <b>Противоход BTC</b> (корр.: <b>{round(r_eff,2)}</b> — растёт когда BTC падает){warn}"
-    else:
-        lbl=f"✅ <b>Живёт своей жизнью</b> (корр. BTC: <b>{round(r_eff,2)}</b>){warn}"
+    lbl=f"✅ <b>Живёт своей жизнью</b> (корр. BTC: <b>{round(r_eff,2)}</b>){warn}"
     return True,r_eff,lbl
 
 def cvd_analysis(cl):
@@ -232,7 +229,6 @@ def check_fvg_trigger(cs,pr,hi,tf_name,min_gap_pct,depth):
         st=f"🔥 <b>СВИП верха FVG</b> <code>{fmt(f['top'])}</code> (<b>+{round(ov_pct,1)}%</b>)" if swp else f"🎯 <b>FVG перекрыт на {int(min(100,fill_pct))}%</b> (откат от верха <code>{fmt(f['top'])}</code>: <b>{round(dist_pct,2)}%</b>)"
         return {"tf":tf_name,"bot":f["bot"],"top":f["top"],"ob_low":f["ob_low"],"ob_high":f["ob_high"],"fill":round(min(100.0,fill_pct),1),"dist":round(dist_pct,2),"swp":swp,"st":st}
     return check_live_three_candle_fvg(cs,pr,hi,tf_name)
-
 def build_three_floors(trig,csm,csw,csd,pr):
     f1=f"1️⃣ <b>1-й этаж (FVG [{trig['tf']}] перекрыт):</b> <code>{fmt(trig['bot'])}–{fmt(trig['top'])}</code>"
     ob2_hi=trig["ob_high"]
@@ -287,8 +283,7 @@ def check_coin(sym):
     if not res4 or len(res4)<10:return None
     cs4=sorted(res4,key=lambda x:int(x["time"]))
     ok_btc,r_btc,btc_lbl=check_btc_independence(cs4)
-    if not btc_lbl:
-        btc_lbl=f"📊 <b>Корр. BTC:</b> <b>{round(r_btc,2) if r_btc is not None else 'н/д'}</b>"
+    if not ok_btc:return None
     pr=float(cs4[-1]["close"])
     if pr<=0:return None
 
