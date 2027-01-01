@@ -90,11 +90,11 @@ def fund_tag(sym):
     s_bn,_=res_sym(cl,BN_SYMS)
     s_by,_=res_sym(cl,BY_SYMS)
     bd,by,bx=cfm(BN,f"/fapi/v1/premiumIndex?symbol={s_bn}"),cfm(BY,f"/v5/market/tickers?category=linear&symbol={s_by}"),gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
-    if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
+    if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime") or 0),"Binance"))
     if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
         it=next(iter(by["result"]["list"]),{})
-        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it["nextFundingTime",0]),"Bybit"))
-    if isinstance(bx,dict) and "lastFundingRate" in bx:rt.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime",0)),"BingX"))
+        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime") or 0),"Bybit"))
+    if isinstance(bx,dict) and "lastFundingRate" in bx:rt.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime") or 0),"BingX"))
     if not rt:return "",0.0
     fr,nxt,ex=min(rt);nw=time.time()*1000;nx=[max(0,int((t-nw)/60000)) for _,t,_ in rt if t>nw]
     ml=min(nx) if nx else (max(0,int((nxt-nw)/60000)) if nxt>0 else 0);ts=f" (через {ml} мин)" if nx or nxt>0 else ""
