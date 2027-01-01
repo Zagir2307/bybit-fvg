@@ -166,26 +166,42 @@ def depth_info(sym,ol,oh,pr,cs4,s1):
     return f"🧱 [{ex}] Макс @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас продаж: <b>${int(tot):,}</b> ({et})\n  {v1h}\n  🌐 Биржи: {exl}",tot,False
 def find_unmitigated_bear_fvgs(cs,min_gap_pct=0.05,depth=180):
     out=list()
-    if not cs or len(cs)<3:return out
-    start=max(0,len(cs)-depth)
+    if not cs or len(cs)<4:return out
     hist=cs[:-1]
-    if len(hist)<2:return out
+    start=max(1,len(hist)-depth)
     for i in range(len(hist)-2,start-1,-1):
-        fvg_top=float(hist[i]["low"])
-        if fvg_top<=0:continue
-        after=hist[i+1:]
-        fvg_bot=max(float(c["high"]) for c in after)
+        fvg_top=float(hist[i-1]["low"])
+        fvg_bot=float(hist[i+1]["high"])
         gap=fvg_top-fvg_bot
         if fvg_bot<=0 or gap<=0:continue
         if (gap/fvg_bot)*100.0<min_gap_pct:continue
-        ob_cand=max(range(max(0,i-1),i+1),key=lambda k:float(hist[k]["high"]))
+        after=hist[i+2:]
+        if after and any(float(c["high"])>=fvg_bot+gap*0.75 for c in after):continue
+        ob_cand=max(range(max(0,i-2),i+1),key=lambda k:float(hist[k]["high"]))
         ob_low=float(hist[ob_cand]["low"])
         ob_high=float(hist[ob_cand]["high"])
-        if out and abs(out[-1]["bot"]-fvg_bot)/fvg_bot<0.0005 and fvg_top>out[-1]["top"]:
-            out[-1]={"idx":i,"bot":fvg_bot,"top":fvg_top,"gap":gap,"ob_low":ob_low,"ob_high":ob_high}
-            continue
         out.append({"idx":i,"bot":fvg_bot,"top":fvg_top,"gap":gap,"ob_low":ob_low,"ob_high":ob_high})
     return out
+
+def check_live_three_candle_fvg(cs,pr,hi,tf_name):
+    if not cs or len(cs)<3:return None
+    c1,c2,c3=cs[-3],cs[-2],cs[-1]
+    c1_low=float(c1["low"])
+    c2_high=float(c2["high"])
+    c2_low=float(c2["low"])
+    c3_open=float(c3["open"])
+    c3_close=float(c3["close"])
+    peak=max(pr,hi)
+    if c1_low<=0 or c2_low<=0:return None
+    if c2_low<c1_low and c3_close>=c3_open and peak>=c1_low:
+        bot=min(c2_high,c1_low*0.995) if c2_high<c1_low else c2_low
+        ov_pct=max(0.0,((peak-c1_low)/c1_low)*100.0)
+        dist_pct=max(0.0,((c1_low-pr)/c1_low)*100.0)
+        if ov_pct>15.0 or dist_pct>7.0:return None
+        ob_cand=max((c1,c2),key=lambda x:float(x["high"]))
+        st=f"⚡ <b>Живой FVG (3 свечи): перекрыт Лой</b> <code>{fmt(c1_low)}</code> (вылет <b>+{round(ov_pct,1)}%</b>)"
+        return {"tf":tf_name,"bot":bot,"top":c1_low,"ob_low":float(ob_cand["low"]),"ob_high":float(ob_cand["high"]),"fill":100.0,"dist":round(dist_pct,2),"swp":peak>c1_low,"st":st}
+    return None
 
 def find_nearest_swing_high(cs,ref_price,max_pct=20.0):
     if not cs or len(cs)<5:return None
@@ -201,7 +217,6 @@ def find_nearest_swing_high(cs,ref_price,max_pct=20.0):
 
 def check_fvg_trigger(cs,pr,hi,tf_name,min_gap_pct,depth):
     fvgs=find_unmitigated_bear_fvgs(cs,min_gap_pct,depth)
-    if not fvgs:return None
     peak=max(pr,hi)
     for f in fvgs:
         fill_pct=((peak-f["bot"])/f["gap"])*100.0
@@ -216,7 +231,7 @@ def check_fvg_trigger(cs,pr,hi,tf_name,min_gap_pct,depth):
         if dist_pct>max_dist:continue
         st=f"🔥 <b>СВИП верха FVG</b> <code>{fmt(f['top'])}</code> (<b>+{round(ov_pct,1)}%</b>)" if swp else f"🎯 <b>FVG перекрыт на {int(min(100,fill_pct))}%</b> (откат от верха <code>{fmt(f['top'])}</code>: <b>{round(dist_pct,2)}%</b>)"
         return {"tf":tf_name,"bot":f["bot"],"top":f["top"],"ob_low":f["ob_low"],"ob_high":f["ob_high"],"fill":round(min(100.0,fill_pct),1),"dist":round(dist_pct,2),"swp":swp,"st":st}
-    return None
+    return check_live_three_candle_fvg(cs,pr,hi,tf_name)
 
 def build_three_floors(trig,csm,csw,csd,pr):
     f1=f"1️⃣ <b>1-й этаж (FVG [{trig['tf']}] перекрыт):</b> <code>{fmt(trig['bot'])}–{fmt(trig['top'])}</code>"
@@ -269,10 +284,11 @@ def make_verdict(cvd_state,has_wall,fr_val,has_warn_up):
 
 def check_coin(sym):
     res4=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"4h","limit":200})
-    if not res4 or len(res4)<45:return None
+    if not res4 or len(res4)<10:return None
     cs4=sorted(res4,key=lambda x:int(x["time"]))
     ok_btc,r_btc,btc_lbl=check_btc_independence(cs4)
-    if not ok_btc:return None
+    if not btc_lbl:
+        btc_lbl=f"📊 <b>Корр. BTC:</b> <b>{round(r_btc,2) if r_btc is not None else 'н/д'}</b>"
     pr=float(cs4[-1]["close"])
     if pr<=0:return None
 
