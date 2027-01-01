@@ -8,7 +8,7 @@ REL=os.environ.get("RELAY_URL","").strip().rstrip("/")
 MIN_VOL=300000.0
 H="https://"
 BX=H+"open-api."+"bingx"+".com"
-BN=[H+"data-api."+"binance"+".vision",H+"api."+"binance"+".com"]
+BN=[H+f"fapi{i}."+"binance"+".com" for i in ("","1","2","3","4")]
 BY=[H+"api."+"bybit"+".com",H+"api."+"bytick"+".com"]
 OKX,BG,GT,TG=H+"www."+"okx"+".com",H+"api."+"bitget"+".com",H+"api."+"gateio"+".ws",H+"api."+"telegram"+".org"
 fmt=lambda v:f"{v:.8g}"
@@ -22,7 +22,7 @@ def fj(u,r=2):
     for i in range(r):
         try:
             with urllib.request.urlopen(urllib.request.Request(u,headers=HDR),timeout=8) as w:return json.loads(w.read().decode())
-        except Exception as e:ERR.append(f"{u[:45]} -> {e}");time.sleep(0.25+i*0.3)
+        except Exception as e:ERR.append(f"{u[:40]} -> {e}");time.sleep(0.25+i*0.3)
 
 def cf(u):
     d=fj(f"{REL}?url={urllib.parse.quote(u,safe='')}",2) if REL else None
@@ -39,7 +39,7 @@ def gbx(p,pr=None):
 
 def load_ex_symbols():
     global BN_SYMS,BY_SYMS
-    bd=cfm(BN,"/api/v3/exchangeInfo")
+    bd=cfm(BN,"/fapi/v1/exchangeInfo")
     if isinstance(bd,dict) and isinstance(bd.get("symbols"),list):
         BN_SYMS={s["symbol"] for s in bd["symbols"] if s.get("status")=="TRADING"}
     by=cfm(BY,"/v5/market/instruments-info?category=linear")
@@ -64,7 +64,7 @@ def pa(rows,m=1.0,div=1.0):
 def asks_ex(ex,sym,cl):
     if ex=="Binance":
         s,dv=res_sym(cl,BN_SYMS)
-        d=cfm(BN,f"/api/v3/depth?symbol={s}&limit=500")
+        d=cfm(BN,f"/fapi/v1/depth?symbol={s}&limit=500")
         return pa(d.get("asks") if isinstance(d,dict) else None,1.0,dv)
     if ex=="Bybit":
         s,dv=res_sym(cl,BY_SYMS)
@@ -86,12 +86,14 @@ def asks_ex(ex,sym,cl):
 
 def fund_tag(sym):
     cl,rt=sym.replace("-",""),list()
+    s_bn,_=res_sym(cl,BN_SYMS)
     s_by,_=res_sym(cl,BY_SYMS)
-    by,bx=cfm(BY,f"/v5/market/tickers?category=linear&symbol={s_by}"),gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
+    bd,by,bx=cfm(BN,f"/fapi/v1/premiumIndex?symbol={s_bn}"),cfm(BY,f"/v5/market/tickers?category=linear&symbol={s_by}"),gbx("/openApi/swap/v2/quote/premiumIndex",{"symbol":sym})
+    if isinstance(bd,dict) and "lastFundingRate" in bd:rt.append((float(bd["lastFundingRate"])*100,int(bd.get("nextFundingTime",0)),"Binance"))
     if isinstance(by,dict) and by.get("retCode")==0 and by.get("result",{}).get("list"):
         it=next(iter(by["result"]["list"]),{})
-        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it.get("nextFundingTime") or 0),"Bybit"))
-    if isinstance(bx,dict) and "lastFundingRate" in bx:rt.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime") or 0),"BingX"))
+        if it.get("fundingRate"):rt.append((float(it["fundingRate"])*100,int(it["nextFundingTime",0]),"Bybit"))
+    if isinstance(bx,dict) and "lastFundingRate" in bx:rt.append((float(bx["lastFundingRate"])*100,int(bx.get("nextFundingTime",0)),"BingX"))
     if not rt:return "",0.0
     fr,nxt,ex=min(rt);nw=time.time()*1000;nx=[max(0,int((t-nw)/60000)) for _,t,_ in rt if t>nw]
     ml=min(nx) if nx else (max(0,int((nxt-nw)/60000)) if nxt>0 else 0);ts=f" (через {ml} мин)" if nx or nxt>0 else ""
@@ -126,7 +128,7 @@ def check_btc_independence(cs):
 
 def cvd_analysis(sym,cl):
     s_bn,_=res_sym(cl,BN_SYMS)
-    ks=cfm(BN,f"/api/v3/klines?symbol={s_bn}&interval=1h&limit=15")
+    ks=cfm(BN,f"/fapi/v1/klines?symbol={s_bn}&interval=1h&limit=15")
     bars,cvd,src=list(),0.0,"Binance"
     if isinstance(ks,list) and len(ks)>=10:
         for k in ks:
@@ -147,18 +149,6 @@ def cvd_analysis(sym,cl):
                 delta=qv*((c-o)/rng_k)*0.6
                 cvd+=delta
                 bars.append({"o":o,"h":h,"l":l,"c":c,"v":qv,"d":delta,"cvd":cvd})
-        else:
-            bxd=gbx("/openApi/swap/v3/quote/klines",{"symbol":sym,"interval":"1h","limit":15})
-            brows=sorted(bxd,key=lambda x:int(x["time"])) if bxd and len(bxd)>=10 else list()
-            if brows:
-                src="BingX"
-                for k in brows:
-                    o,h,l,c=float(k["open"]),float(k["high"]),float(k["low"]),float(k["close"])
-                    qv=float(k.get("quoteVolume") or 0) or float(k.get("volume") or 0)*c
-                    rng_k=max(1e-12,h-l)
-                    delta=qv*((c-o)/rng_k)*0.6
-                    cvd+=delta
-                    bars.append({"o":o,"h":h,"l":l,"c":c,"v":qv,"d":delta,"cvd":cvd})
     if len(bars)<10:
         return "neutral","⚪ <b>CVD: ТИШИНА</b> (нет данных для расчёта)"
     rec,prev=bars[-6:],bars[-12:-6]
@@ -233,29 +223,27 @@ def find_unmitigated_bear_fvgs(cs,min_gap_pct=0.05,depth=180):
         if fvg_bot<=0 or gap<=0:continue
         if (gap/fvg_bot)*100.0<min_gap_pct:continue
         after=hist[i+2:]
-        if after and any(float(c["high"])>=fvg_bot+gap*0.90 for c in after):continue
+        if after and any(float(c["high"])>=fvg_bot+gap*0.75 for c in after):continue
         ob_cand=max(range(max(0,i-2),i+1),key=lambda k:float(hist[k]["high"]))
         ob_low=float(hist[ob_cand]["low"])
         ob_high=float(hist[ob_cand]["high"])
         out.append({"idx":i,"bot":fvg_bot,"top":fvg_top,"gap":gap,"ob_low":ob_low,"ob_high":ob_high,"kind":"hist"})
     return out
 def check_live_three_candle_fvg(cs,pr,tf_name,min_gap_pct=0.05):
-    if tf_name=="1M" or not cs or len(cs)<3:return None
+    if not cs or len(cs)<3:return None
     c1,c2,c3=cs[-3],cs[-2],cs[-1]
     if float(c2["close"])>=float(c2["open"]):return None
     fvg_top=float(c1["low"])
-    c2_high=float(c2["high"])
     c2_close=float(c2["close"])
     c3_open=float(c3["open"])
     c3_high=float(c3["high"])
     if fvg_top<=0 or c2_close>=fvg_top or c3_open>=fvg_top:return None
-    if c2_high>fvg_top*1.005:return None
-    fvg_bot=c3_open
+    fvg_bot=max(c2_close,c3_open) if c2_close<fvg_top and c3_open<fvg_top else c3_open
     gap=fvg_top-fvg_bot
-    if gap<=0 or (gap/fvg_bot)*100.0<min_gap_pct:return None
+    if fvg_bot<=0 or gap<=0 or (gap/fvg_bot)*100.0<min_gap_pct:return None
     peak=max(pr,c3_high)
     fill_pct=((peak-fvg_bot)/gap)*100.0
-    if fill_pct<90.0 or peak>fvg_top*1.04 or pr>fvg_top*1.04:return None
+    if fill_pct<75.0 or peak>fvg_top*1.04 or pr>fvg_top*1.04:return None
     ob_cand=max((c1,c2),key=lambda x:float(x["high"]))
     return {
         "tf":tf_name,
@@ -264,8 +252,7 @@ def check_live_three_candle_fvg(cs,pr,tf_name,min_gap_pct=0.05):
         "gap":gap,
         "ob_low":float(ob_cand["low"]),
         "ob_high":float(ob_cand["high"]),
-        "kind":"live_1_3",
-        "closed_after":[]
+        "kind":"live_1_3"
     }
 
 def find_nearest_swing_high(cs,ref_price,max_pct=35.0):
@@ -282,30 +269,38 @@ def find_nearest_swing_high(cs,ref_price,max_pct=35.0):
 
 def build_structure_and_stage(csm,csw,csd,pr):
     for tf_name,cs,depth in (("1M",csm,36),("1W",csw,80),("1D",csd,180)):
-        if not cs or len(cs)<4:continue
+        if not cs or len(cs)<3:continue
         cur_high=float(cs[-1]["high"])
         peak=max(pr,cur_high)
 
         cands=list()
         live=check_live_three_candle_fvg(cs,pr,tf_name,0.05)
         if live:cands.append(live)
-        for f in find_unmitigated_bear_fvgs(cs,0.05,depth):
-            f["closed_after"]=cs[f["idx"]+2:-1]
-            cands.append(f)
+        cands.extend(find_unmitigated_bear_fvgs(cs,0.05,depth))
 
         for f in cands:
             f1_lo,f1_hi=f["bot"],f["top"]
             gap=max(1e-12,f1_hi-f1_lo)
 
+            kind_tag=" [ЖИВОЙ FVG 1–3 свеча]" if f.get("kind")=="live_1_3" else ""
+            fill_1=((peak-f1_lo)/gap)*100.0
+            if fill_1<75.0 or peak>f1_hi*1.04 or pr>f1_hi*1.04:
+                continue
+
+            if peak>f1_hi:
+                stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG{kind_tag}]</b> (свип верха <b>+{round(((peak-f1_hi)/f1_hi)*100,1)}%</b>)"
+            else:
+                stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG{kind_tag}]</b> (перекрыт на <b>{int(min(100,fill_1))}%</b>)"
+            zone_lo,zone_hi=f1_lo,f1_hi
+
             f2_lo=max(f1_hi,f["ob_low"])
             f2_hi=f["ob_high"]
-            if tf_name=="1D":
-                for up_f in find_unmitigated_bear_fvgs(csd,0.05,120)+find_unmitigated_bear_fvgs(csw,0.05,80):
-                    if f1_hi*1.004<up_f["ob_high"]<=f1_hi*1.15:
-                        cand_lo=max(f1_hi,up_f["ob_low"])
-                        cand_hi=up_f["ob_high"]
-                        if cand_hi>cand_lo*1.002 and (f2_hi<=f1_hi*1.002 or cand_hi<f2_hi):
-                            f2_lo,f2_hi=cand_lo,cand_hi
+            for up_f in find_unmitigated_bear_fvgs(csd,0.05,120)+find_unmitigated_bear_fvgs(csw,0.05,80):
+                if up_f["ob_high"]>f1_hi*1.004:
+                    cand_lo=max(f1_hi,up_f["ob_low"])
+                    cand_hi=up_f["ob_high"]
+                    if cand_hi>cand_lo*1.002 and (f2_hi<=f1_hi*1.002 or cand_hi<f2_hi):
+                        f2_lo,f2_hi=cand_lo,cand_hi
             has_f2=f2_hi>f2_lo*1.002
             top_2=f2_hi if has_f2 else f1_hi
 
@@ -314,39 +309,6 @@ def build_structure_and_stage(csm,csw,csd,pr):
             hd=find_nearest_swing_high(csd,top_2,25.0)
             f3_hi=min([x for x in (hm,hw,hd) if x],default=None)
             rtf="1M" if (hm and f3_hi==hm) else ("1W" if (hw and f3_hi==hw) else "1D")
-
-            kind_tag=" [ЖИВОЙ FVG 1–3 свеча]" if f.get("kind")=="live_1_3" else ""
-            fill_1=((peak-f1_lo)/gap)*100.0
-            closed_after=f.get("closed_after",list())
-
-            if fill_1>=90.0 and peak<=f1_hi*1.04 and pr<=f1_hi*1.04:
-                if peak>f1_hi:
-                    stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG{kind_tag}]</b> (свип верха <b>+{round(((peak-f1_hi)/f1_hi)*100,1)}%</b>)"
-                else:
-                    stage=f"📍 <b>СЕЙЧАС: 1-й этаж [{tf_name} FVG{kind_tag}]</b> (перекрыт на <b>{int(min(100,fill_1))}%</b>)"
-                zone_lo,zone_hi=f1_lo,f1_hi
-            elif has_f2 and pr>f1_hi*1.04 and peak<=f2_hi*1.04 and pr<=f2_hi*1.04:
-                if any(float(c["high"])>f2_hi*1.005 for c in closed_after):
-                    continue
-                ob_gap=max(1e-12,f2_hi-f2_lo)
-                fill_2=((peak-f2_lo)/ob_gap)*100.0
-                if fill_2<80.0:
-                    continue
-                if peak>f2_hi:
-                    stage=f"📍 <b>СЕЙЧАС: 2-й этаж [верх OB]</b> (свип потолка <b>+{round(((peak-f2_hi)/f2_hi)*100,1)}%</b>)"
-                else:
-                    stage=f"📍 <b>СЕЙЧАС: 2-й этаж [верх OB]</b> (заполнен на <b>{int(min(100,fill_2))}%</b>)"
-                zone_lo,zone_hi=f2_lo,f2_hi
-            elif f3_hi and pr>top_2*1.04 and peak>=f3_hi*0.99 and peak<=f3_hi*1.03 and pr<=f3_hi*1.02:
-                if any(float(c["high"])>f3_hi*1.005 for c in closed_after):
-                    continue
-                if peak>f3_hi:
-                    stage=f"📍 <b>СЕЙЧАС: 3-й этаж [свип Крыши {rtf}]</b> (вынос <b>+{round(((peak-f3_hi)/f3_hi)*100,1)}%</b>)"
-                else:
-                    stage=f"📍 <b>СЕЙЧАС: 3-й этаж [у Крыши {rtf}]</b> (тест цельного хая)"
-                zone_lo,zone_hi=f3_hi*0.99,f3_hi*1.02
-            else:
-                continue
 
             l1=f"1️⃣ <b>1-й этаж (FVG [{tf_name}]{kind_tag}):</b> <code>{fmt(f1_lo)}–{fmt(f1_hi)}</code>"
             if has_f2:
@@ -460,8 +422,7 @@ def main():
     bn_st="✅" if BN_SYMS else "❌"
     by_st="✅" if BY_SYMS else "❌"
     rel_st="ВКЛ" if REL else "ВЫКЛ"
-    err_hint=f"\n⚠️ Причина: <code>{ERR[0][:80]}</code>" if (not BN_SYMS or not BY_SYMS) and ERR else ""
-    conn_line=f"🌐 Связь: Binance {bn_st} | Bybit {by_st} | Relay: {rel_st}{err_hint}"
+    conn_line=f"🌐 Связь: Binance {bn_st} | Bybit {by_st} | Relay: {rel_st}"
 
     rb=gbx("/openApi/swap/v3/quote/klines",{"symbol":"BTC-USDT","interval":"4h","limit":200})
     BTC_4H=sorted(rb,key=lambda x:int(x["time"])) if rb else list()
