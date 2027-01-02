@@ -154,9 +154,9 @@ def detect_trend(cs4,s1,pr):
     if not e50_4 or not e200_4 or not e50_1 or not e200_1:return None,""
 
     if pr>e50_1 and e50_1>e200_1 and pr>e50_4 and e50_4>e200_4:
-        return "LONG","📈 <b>Тренд: ВОСХОДЯЩИЙ (4H + 1H EMA50 > EMA200)</b> — ищем след капитала в ЛОНГ"
+        return "LONG","📈 <b>Тренд: ВОСХОДЯЩИЙ (4H + 1H EMA50 выше EMA200)</b> — ищем след капитала в ЛОНГ"
     if pr<e50_1 and e50_1<e200_1 and pr<e50_4 and e50_4<e200_4:
-        return "SHORT","📉 <b>Тренд: НИСХОДЯЩИЙ (4H + 1H EMA50 < EMA200)</b> — ищем след капитала в ШОРТ"
+        return "SHORT","📉 <b>Тренд: НИСХОДЯЩИЙ (4H + 1H EMA50 ниже EMA200)</b> — ищем след капитала в ШОРТ"
     return None,""
 def calc_poc(bars,bins=24):
     if not bars or len(bars)<5:return None
@@ -346,7 +346,6 @@ def depth_info(sym,ol,oh,pr,cs4,s1,side="SHORT"):
         return f"🧱 [{ex}] Макс покупка @ <code>{fmt(wp)}</code> на <b>${int(wu):,}</b>{wt}\n  🛡 Запас покупок: <b>${int(tot_b):,}</b> ({et}){opp_line}\n  {v1h}\n  🌐 Биржи: {exl}",tot_b,False,knife_risk
 
 def find_institutional_fvgs(cs,side="SHORT",min_gap_pct=0.08,depth=150):
-    # Ищем только импульсные FVG/OB крупного капитала: средняя импульсная свеча имеет повышенный объём (>= x1.5 от локального)
     out=list()
     if not cs or len(cs)<10:return out
     qv=lambda c:float(c.get("quoteVolume",0)) or float(c.get("volume",0))*float(c["close"])
@@ -468,7 +467,6 @@ def evaluate_reliability(cvd_state,has_wall,fr_val,btc_chg,knife_risk,side="SHOR
     lock3=(fr_val>-0.15 and btc_chg<1.8) if side=="SHORT" else (fr_val<0.15 and btc_chg>-1.8)
 
     locks=int(lock1)+int(lock2)+int(lock3)
-    # Отсеиваем пустые сетапы без следов крупного капитала (оставляем только >= 2 замков, где есть стена или CVD-след)
     if locks<2 or (not lock1 and not lock2):
         return 0,""
 
@@ -536,7 +534,10 @@ def tg(txt):
     if cur:ch.append(cur)
     for part in ch:
         try:urllib.request.urlopen(urllib.request.Request(u,data=urllib.parse.urlencode({"chat_id":CID,"text":part,"parse_mode":"HTML"}).encode()),timeout=10)
-        except Exception as e:print("TG error:",e)
+        except Exception as e:
+            print("TG HTML error:",e)
+            try:urllib.request.urlopen(urllib.request.Request(u,data=urllib.parse.urlencode({"chat_id":CID,"text":re.sub(r"<[^>]+>","",part)}).encode()),timeout=10)
+            except Exception as e2:print("TG plain error:",e2)
 
 def main():
     global BTC_4H
@@ -545,14 +546,15 @@ def main():
     bn_st="✅" if BN_SYMS else "❌"
     by_st="✅" if BY_SYMS else "❌"
     rel_st="ВКЛ" if REL else "ВЫКЛ"
-    err_hint=f"\n⚠️ Причина: <code>{ERR[0][:80]}</code>" if (not BN_SYMS or not BY_SYMS) and ERR else ""
+    safe_err=ERR[0][:80].replace("&","&amp;").replace("<","&lt;").replace(">","&gt;") if ERR else ""
+    err_hint=f"\n⚠️ Причина: <code>{safe_err}</code>" if (not BN_SYMS or not BY_SYMS) and safe_err else ""
     conn_line=f"🌐 Связь: Binance {bn_st} | Bybit {by_st} | Relay: {rel_st}{err_hint}"
 
     rb=gbx("/openApi/swap/v3/quote/klines",{"symbol":"BTC-USDT","interval":"4h","limit":200})
     BTC_4H=sorted(rb,key=lambda x:int(x["time"])) if rb else list()
     cs=gbx("/openApi/swap/v2/quote/contracts")
     if not cs:
-        err_t=ERR[-1].replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ"
+        err_t=ERR[-1].replace("&","&amp;").replace("<","&lt;").replace(">","&gt;") if ERR else "пустой ответ"
         tg(f"Не удалось получить список фьючерсов BingX.\n<code>{err_t}</code>")
         return
     tk=gbx("/openApi/swap/v2/quote/ticker")
